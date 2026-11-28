@@ -1,0 +1,22 @@
+from judge.errors import JudgeError
+
+
+class JudgeGate:
+    """Wraps the judge for one run.
+
+    After the first judge failure, every later call fails at once with that same error,
+    instead of waiting out the retries again. Make one per run.
+    """
+
+    def __init__(self, ask):
+        self._ask = ask
+        self._failure = None
+
+    def __call__(self, prompt, api_key=None):
+        if self._failure is not None:
+            raise self._failure
+        try:
+            return self._ask(prompt, api_key=api_key)
+        except JudgeError as err:
+            self._failure = err
+            raise

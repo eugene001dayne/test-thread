@@ -128,7 +128,10 @@ def evaluate_match(actual, expected, match_type, api_key=None, judge=None):
         return {"passed": passed, "reason": reason, "method": "exact"}
 
     if match_type == "regex":
-        passed = bool(re.search(expected, actual))
+        try:
+            passed = bool(re.search(expected, actual))
+        except re.error as err:
+            return {"passed": False, "reason": f"Invalid regex '{expected}': {err}", "method": "regex"}
         reason = None if passed else f"Output did not match regex: '{expected}'"
         return {"passed": passed, "reason": reason, "method": "regex"}
 

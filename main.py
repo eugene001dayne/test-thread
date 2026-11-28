@@ -17,6 +17,7 @@ from judge.core import ask
 from judge.errors import JudgeConfigError, JudgeError
 from judge.factory import build_adapter
 from judge.diagnosis import Diagnoser
+from judge.gate import JudgeGate
 from envfile import load_env_file
 
 # ── Environment ──────────────────────────────────────────────────────────────
@@ -271,7 +272,8 @@ async def _run_suite_logic(suite_id: str, gemini_key: Optional[str]):
     results = []
     total_latency = 0
     total_cost = 0.0
-    diagnoser = Diagnoser(lambda prompt: ask_judge(prompt))
+    gate = JudgeGate(ask_judge)
+    diagnoser = Diagnoser(gate)
 
     for case in cases:
         result_id = str(uuid.uuid4())
@@ -307,7 +309,7 @@ async def _run_suite_logic(suite_id: str, gemini_key: Optional[str]):
             actual_output = f"[Error: {str(e)}]"
 
         match_result = evaluate_match(
-            actual_output, case["expected_output"], case.get("match_type", "contains"), gemini_key
+            actual_output, case["expected_output"], case.get("match_type", "contains"), gemini_key, judge=gate
         )
 
         pii_result = detect_pii(actual_output or "")
@@ -902,12 +904,14 @@ def monitor(body: MonitorRequest):
     # were the response to each case's input. A pass means the output doesn't contradict
     # any expected behavior. This is intentionally broad — it's a drift signal, not a unit test.
 
+    gate = JudgeGate(ask_judge)
     violations = []
     for case in cases:
         result = evaluate_match(
             body.actual_output,
             case["expected_output"],
             case.get("match_type", "contains"),
+            judge=gate,
         )
         if not result["passed"]:
             violations.append({

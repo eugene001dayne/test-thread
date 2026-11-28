@@ -169,3 +169,18 @@ def test_allow_private_still_blocks_metadata_and_nonsense(url):
 def test_the_error_is_a_value_error():
     with pytest.raises(ValueError):
         check_url("ftp://agent.example.com/", resolve=HOSTS)
+
+
+@pytest.mark.parametrize("url", ["http://[64:ff9b::7f00:1]/", "http://[2002:7f00:1::]/"])
+def test_ipv4_hidden_inside_ipv6_forms_is_judged_as_ipv4(url):
+    with pytest.raises(UnsafeTargetError):
+        check_url(url, resolve=HOSTS)
+
+
+def test_messages_never_contain_the_url():
+    for url in ("https://user:hunter2@agent.example.com/x", "http://10.0.0.5/secret-path"):
+        with pytest.raises(UnsafeTargetError) as info:
+            check_url(url, resolve=HOSTS)
+        assert "hunter2" not in str(info.value)
+        assert "secret-path" not in str(info.value)
+        assert "10.0.0.5" not in str(info.value)

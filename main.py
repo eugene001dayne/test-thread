@@ -6,10 +6,10 @@ import uuid
 import httpx
 import asyncio
 from datetime import datetime, timezone
-from typing import Optional, List
+from typing import Annotated, Optional, List
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, StringConstraints
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
@@ -71,11 +71,21 @@ def require_api_key(request: Request):
         )
 
 
+UUID_PATTERN = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+UUID_RE = re.compile(UUID_PATTERN)
+UuidStr = Annotated[str, StringConstraints(pattern="^" + UUID_PATTERN + "$")]
+
+
+def check_path_ids(request: Request):
+    """Every path parameter named *_id must be a UUID, so it can never alter a database query."""
+    for name, value in request.path_params.items():
+        if name.endswith("_id") and not (isinstance(value, str) and UUID_RE.fullmatch(value)):
+            raise HTTPException(status_code=422, detail=f"{name} must be a UUID.")
 app = FastAPI(
     title="TestThread",
     description="pytest for AI agents.",
     version="0.12.0",
-    dependencies=[Depends(require_api_key)],
+    dependencies=[Depends(require_api_key), Depends(check_path_ids)],
 )
 
 app.state.limiter = limiter
@@ -635,8 +645,8 @@ def set_assertions(suite_id: str, case_id: str, assertions: list):
     return {"case_id": case_id, "assertions": assertions}
 
 class TrajectorySubmit(BaseModel):
-    run_id: str
-    case_id: str
+    run_id: UuidStr
+    case_id: UuidStr
     steps: list
     case_name: Optional[str] = None
 
@@ -662,7 +672,7 @@ def get_trajectories(run_id: str):
 
 # ── CI/CD trigger ─────────────────────────────────────────────────────────────
 class TriggerRequest(BaseModel):
-    suite_id: str
+    suite_id: UuidStr
     gemini_key: Optional[str] = None
 
 @app.post("/trigger")
@@ -916,7 +926,7 @@ DRIFT_WINDOW = 20          # number of recent monitoring submissions to assess d
 DRIFT_THRESHOLD = 70.0     # pass rate below this triggers a drift alert
 
 class MonitorRequest(BaseModel):
-    suite_id: str
+    suite_id: UuidStr
     input: str
     actual_output: str
 

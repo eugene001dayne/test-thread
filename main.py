@@ -22,6 +22,7 @@ from judge.gate import JudgeGate
 from netguard import UnsafeTargetError, check_url
 from outbound import private_targets_allowed, safe_post
 from envfile import load_env_file
+from cors_config import cors_options
 
 # ── Environment ──────────────────────────────────────────────────────────────
 load_env_file(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"), os.environ)
@@ -91,13 +92,7 @@ app = FastAPI(
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+app.add_middleware(CORSMiddleware, **cors_options(os.environ))
 
 # ── Scheduler ─────────────────────────────────────────────────────────────────
 scheduler = AsyncIOScheduler()

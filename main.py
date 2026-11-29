@@ -1,12 +1,13 @@
 import os
 import re
 import json
+import hmac
 import uuid
 import httpx
 import asyncio
 from datetime import datetime, timezone
 from typing import Optional, List
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -40,10 +41,41 @@ def db():
 # ── App setup ─────────────────────────────────────────────────────────────────
 limiter = Limiter(key_func=get_remote_address)
 
+MIN_API_KEY_LENGTH = 16
+
+
+def require_api_key(request: Request):
+    """Every route needs the API key, except the health check at "/"."""
+    if request.url.path == "/":
+        return
+    if (os.environ.get("TESTTHREAD_AUTH_DISABLED") or "").strip().lower() in {"1", "true", "yes", "on"}:
+        return
+    key = (os.environ.get("TESTTHREAD_API_KEY") or "").strip()
+    if not key:
+        raise HTTPException(
+            status_code=503,
+            detail="Server is not configured: set TESTTHREAD_API_KEY to a secret of at least 16 characters.",
+        )
+    if len(key) < MIN_API_KEY_LENGTH:
+        raise HTTPException(
+            status_code=503,
+            detail="TESTTHREAD_API_KEY is too short: use at least 16 characters.",
+        )
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    token = token.strip()
+    if scheme.lower() != "bearer" or not token or not hmac.compare_digest(token.encode(), key.encode()):
+        raise HTTPException(
+            status_code=401,
+            detail="Missing or invalid API key.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
 app = FastAPI(
     title="TestThread",
     description="pytest for AI agents.",
     version="0.12.0",
+    dependencies=[Depends(require_api_key)],
 )
 
 app.state.limiter = limiter

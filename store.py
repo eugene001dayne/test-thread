@@ -59,6 +59,7 @@ class Store:
         self._db.execute("PRAGMA foreign_keys = ON")
         if not in_memory:
             self._db.execute("PRAGMA journal_mode = WAL")
+            self._db.execute("PRAGMA synchronous = NORMAL")
         self._migrate()
 
     def _migrate(self):

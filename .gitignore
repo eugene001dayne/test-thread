@@ -7,3 +7,7 @@ build/
 node_modules/
 .venv/
 .pytest_cache/
+*.db
+*.db-wal
+*.db-shm
+

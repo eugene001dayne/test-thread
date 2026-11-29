@@ -41,6 +41,44 @@ MIGRATIONS = [
     );
     CREATE INDEX idx_test_cases_suite ON test_cases(suite_id);
     """,
+        """
+    CREATE TABLE test_runs (
+        id TEXT PRIMARY KEY,
+        suite_id TEXT NOT NULL REFERENCES test_suites(id) ON DELETE CASCADE,
+        status TEXT NOT NULL,
+        total INTEGER NOT NULL,
+        passed INTEGER NOT NULL DEFAULT 0,
+        failed INTEGER NOT NULL DEFAULT 0,
+        avg_latency_ms INTEGER,
+        regression INTEGER NOT NULL DEFAULT 0,
+        prev_pass_rate REAL,
+        curr_pass_rate REAL,
+        estimated_cost_usd REAL,
+        created_at TEXT NOT NULL,
+        completed_at TEXT
+    );
+    CREATE INDEX idx_test_runs_suite ON test_runs(suite_id, created_at);
+    CREATE TABLE test_results (
+        id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL REFERENCES test_runs(id) ON DELETE CASCADE,
+        case_id TEXT NOT NULL,
+        case_name TEXT NOT NULL,
+        status TEXT NOT NULL,
+        actual_output TEXT,
+        reason TEXT,
+        diagnosis TEXT,
+        latency_ms INTEGER,
+        pii_detected INTEGER NOT NULL DEFAULT 0,
+        pii_types TEXT,
+        input_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        estimated_cost_usd REAL NOT NULL DEFAULT 0,
+        trajectory_passed INTEGER,
+        trajectory_failures TEXT,
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_test_results_run ON test_results(run_id);
+    """,
 ]
 
 
@@ -151,3 +189,106 @@ class Store:
             )
             self._db.commit()
         return cursor.rowcount == 1
+
+    # ---- runs
+    @staticmethod
+    def _run(row):
+        run = dict(row)
+        run["regression"] = bool(run["regression"])
+        return run
+
+    def create_run(self, suite_id, total):
+        run_id = str(uuid.uuid4())
+        with self._lock:
+            try:
+                self._db.execute(
+                    "INSERT INTO test_runs (id, suite_id, status, total, created_at) "
+                    "VALUES (?, ?, 'running', ?, ?)",
+                    (run_id, suite_id, total, _now()),
+                )
+            except sqlite3.IntegrityError:
+                self._db.rollback()
+                raise NotFound("That suite does not exist.") from None
+            self._db.commit()
+        return self.get_run(run_id)
+
+    def get_run(self, run_id):
+        with self._lock:
+            row = self._db.execute("SELECT * FROM test_runs WHERE id = ?", (run_id,)).fetchone()
+        return self._run(row) if row else None
+
+    def list_runs(self, limit=50):
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM test_runs ORDER BY created_at DESC, rowid DESC LIMIT ?", (int(limit),)
+            ).fetchall()
+        return [self._run(row) for row in rows]
+
+    def complete_run(self, run_id, passed, failed, avg_latency_ms=None, regression=False,
+                     prev_pass_rate=None, curr_pass_rate=None, estimated_cost_usd=None):
+        with self._lock:
+            cursor = self._db.execute(
+                "UPDATE test_runs SET status = 'completed', passed = ?, failed = ?, avg_latency_ms = ?, "
+                "regression = ?, prev_pass_rate = ?, curr_pass_rate = ?, estimated_cost_usd = ?, "
+                "completed_at = ? WHERE id = ?",
+                (passed, failed, avg_latency_ms, int(bool(regression)), prev_pass_rate,
+                 curr_pass_rate, estimated_cost_usd, _now(), run_id),
+            )
+            self._db.commit()
+        if cursor.rowcount != 1:
+            raise NotFound("That run does not exist.")
+        return self.get_run(run_id)
+
+    def last_completed_run(self, suite_id):
+        with self._lock:
+            row = self._db.execute(
+                "SELECT * FROM test_runs WHERE suite_id = ? AND status = 'completed' "
+                "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                (suite_id,),
+            ).fetchone()
+        return self._run(row) if row else None
+
+    # ---- results
+    @staticmethod
+    def _result(row):
+        result = dict(row)
+        result["pii_detected"] = bool(result["pii_detected"])
+        passed = result["trajectory_passed"]
+        result["trajectory_passed"] = None if passed is None else bool(passed)
+        raw = result["trajectory_failures"]
+        result["trajectory_failures"] = json.loads(raw) if raw else None
+        return result
+
+    def add_result(self, run_id, case_id, case_name, status, actual_output=None, reason=None,
+                   diagnosis=None, latency_ms=None, pii_detected=False, pii_types=None,
+                   input_tokens=0, output_tokens=0, estimated_cost_usd=0.0,
+                   trajectory_passed=None, trajectory_failures=None):
+        result_id = str(uuid.uuid4())
+        with self._lock:
+            try:
+                self._db.execute(
+                    "INSERT INTO test_results (id, run_id, case_id, case_name, status, actual_output, "
+                    "reason, diagnosis, latency_ms, pii_detected, pii_types, input_tokens, output_tokens, "
+                    "estimated_cost_usd, trajectory_passed, trajectory_failures, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (result_id, run_id, case_id, case_name, status, actual_output, reason, diagnosis,
+                     latency_ms, int(bool(pii_detected)), pii_types, input_tokens, output_tokens,
+                     estimated_cost_usd,
+                     None if trajectory_passed is None else int(bool(trajectory_passed)),
+                     None if trajectory_failures is None else json.dumps(trajectory_failures),
+                     _now()),
+                )
+            except sqlite3.IntegrityError:
+                self._db.rollback()
+                raise NotFound("That run does not exist.") from None
+            self._db.commit()
+            row = self._db.execute("SELECT * FROM test_results WHERE id = ?", (result_id,)).fetchone()
+        return self._result(row)
+
+    def list_results(self, run_id):
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM test_results WHERE run_id = ? ORDER BY created_at ASC, rowid ASC",
+                (run_id,),
+            ).fetchall()
+        return [self._result(row) for row in rows]

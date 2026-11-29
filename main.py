@@ -18,6 +18,8 @@ from judge.errors import JudgeConfigError, JudgeError
 from judge.factory import build_adapter
 from judge.diagnosis import Diagnoser
 from judge.gate import JudgeGate
+from netguard import UnsafeTargetError, check_url
+from outbound import private_targets_allowed, safe_post
 from envfile import load_env_file
 
 # ── Environment ──────────────────────────────────────────────────────────────
@@ -198,10 +200,17 @@ def evaluate_trajectory(steps: list, assertions: list) -> dict:
 
     return {"passed": len(failures) == 0, "failures": failures}
 
-# ── Webhook helper ────────────────────────────────────────────────────────────
+def check_target(url, field):
+    """Raise a 400 naming the field if the server may not call this address."""
+    try:
+        check_url(url, allow_private=private_targets_allowed(os.environ))
+    except UnsafeTargetError as err:
+        raise HTTPException(status_code=400, detail=f"{field} rejected: {err}") from err
+
+
 def fire_webhook(url: str, payload: dict):
     try:
-        httpx.post(url, json=payload, timeout=10)
+        safe_post(url, json=payload, timeout=10, allow_private=private_targets_allowed(os.environ))
     except Exception:
         pass
 
@@ -254,6 +263,9 @@ async def _run_suite_logic(suite_id: str, gemini_key: Optional[str]):
     if not cases:
         raise HTTPException(status_code=400, detail="No test cases in this suite")
 
+    # Suites saved before the guard existed, or whose DNS changed, are checked again here.
+    check_target(suite["agent_endpoint"], "agent_endpoint")
+
     run_id = str(uuid.uuid4())
     with db() as client:
         client.post(
@@ -284,10 +296,11 @@ async def _run_suite_logic(suite_id: str, gemini_key: Optional[str]):
         cost_info = {"input_tokens": 0, "output_tokens": 0, "estimated_cost_usd": 0.0}
 
         try:
-            resp = httpx.post(
+            resp = safe_post(
                 suite["agent_endpoint"],
                 json={"input": case["input"]},
                 timeout=30,
+                allow_private=private_targets_allowed(os.environ),
             )
             end = datetime.now(timezone.utc)
             latency_ms = int((end - start).total_seconds() * 1000)
@@ -457,6 +470,9 @@ class SuiteCreate(BaseModel):
 
 @app.post("/suites")
 def create_suite(body: SuiteCreate):
+    check_target(body.agent_endpoint, "agent_endpoint")
+    if body.webhook_url:
+        check_target(body.webhook_url, "webhook_url")
     row = {
         "id": str(uuid.uuid4()),
         "name": body.name,

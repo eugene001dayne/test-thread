@@ -1,6 +1,6 @@
 import pytest
 
-JUDGE_SETTINGS = (
+HIDDEN_SETTINGS = (
     "JUDGE_PROVIDER",
     "JUDGE_MODEL",
     "JUDGE_API_KEY",
@@ -9,11 +9,15 @@ JUDGE_SETTINGS = (
     "GEMINI_API_KEY",
     "GEMINI_MODEL",
     "ALLOW_PRIVATE_TARGETS",
+    "TESTTHREAD_API_KEY",
+    "TESTTHREAD_AUTH_DISABLED",
 )
 
 
 @pytest.fixture(autouse=True)
-def no_real_judge_settings(monkeypatch):
-    """main.py loads .env at import; tests must never inherit a real key from it."""
-    for name in JUDGE_SETTINGS:
+def isolated_settings(monkeypatch):
+    """main.py loads .env at import; tests must never inherit real settings from it."""
+    for name in HIDDEN_SETTINGS:
         monkeypatch.delenv(name, raising=False)
+    # Most tests call routes directly. The auth tests switch this off and set a key.
+    monkeypatch.setenv("TESTTHREAD_AUTH_DISABLED", "true")

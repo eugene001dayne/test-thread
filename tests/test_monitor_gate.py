@@ -37,7 +37,7 @@ def test_monitor_asks_a_dead_judge_only_once_for_many_semantic_cases(monkeypatch
     monkeypatch.setattr(main, "db", fake_db())
     monkeypatch.setattr(main, "ask_judge", dead_judge)
     response = client.post(
-        "/monitor", json={"suite_id": "s1", "input": "q", "actual_output": "it is five"}
+        "/monitor", json={"suite_id": "3f2b8c1e-5d7a-4b9e-8a61-0c9d2e4f7a10", "input": "q", "actual_output": "it is five"}
     )
     assert response.status_code == 200
     assert len(calls) == 1

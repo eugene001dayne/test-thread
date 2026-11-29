@@ -11,7 +11,7 @@ client = TestClient(main.app)
 
 SUITE = {"id": "s1", "name": "demo", "agent_endpoint": "https://agent.example.com/chat"}
 CASES = [{"name": "greet", "input": "hello", "expected_output": "hi", "match_type": "contains"}]
-URL = "/suites/s1/generate-adversarial"
+URL = "/suites/3f2b8c1e-5d7a-4b9e-8a61-0c9d2e4f7a10/generate-adversarial"
 
 
 def fake_db(suites=None, cases=None):

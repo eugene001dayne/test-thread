@@ -79,6 +79,28 @@ MIGRATIONS = [
     );
     CREATE INDEX idx_test_results_run ON test_results(run_id);
     """,
+        """
+    CREATE TABLE trajectories (
+        id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL,
+        case_id TEXT NOT NULL,
+        case_name TEXT,
+        steps TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_trajectories_run_case ON trajectories(run_id, case_id);
+    CREATE TABLE monitoring_results (
+        id TEXT PRIMARY KEY,
+        suite_id TEXT NOT NULL REFERENCES test_suites(id) ON DELETE CASCADE,
+        input TEXT NOT NULL,
+        actual_output TEXT NOT NULL,
+        passed INTEGER NOT NULL,
+        reason TEXT,
+        drift_detected INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_monitoring_suite ON monitoring_results(suite_id, created_at);
+    """,
 ]
 
 
@@ -292,3 +314,120 @@ class Store:
                 (run_id,),
             ).fetchall()
         return [self._result(row) for row in rows]
+
+    
+    # ---- scheduling
+    def set_schedule(self, suite_id, schedule, enabled):
+        with self._lock:
+            cursor = self._db.execute(
+                "UPDATE test_suites SET schedule = ?, schedule_enabled = ? WHERE id = ?",
+                (schedule, int(bool(enabled)), suite_id),
+            )
+            self._db.commit()
+        return cursor.rowcount == 1
+
+    def list_scheduled_suites(self):
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM test_suites WHERE schedule_enabled = 1 ORDER BY created_at ASC, rowid ASC"
+            ).fetchall()
+        return [self._suite(row) for row in rows]
+
+    def mark_scheduled_run(self, suite_id, when):
+        with self._lock:
+            cursor = self._db.execute(
+                "UPDATE test_suites SET last_scheduled_run = ? WHERE id = ?", (when, suite_id)
+            )
+            self._db.commit()
+        return cursor.rowcount == 1
+
+    # ---- trajectories
+    @staticmethod
+    def _trajectory(row):
+        trajectory = dict(row)
+        trajectory["steps"] = json.loads(trajectory["steps"])
+        return trajectory
+
+    def add_trajectory(self, run_id, case_id, steps, case_name=None):
+        trajectory_id = str(uuid.uuid4())
+        with self._lock:
+            self._db.execute(
+                "INSERT INTO trajectories (id, run_id, case_id, case_name, steps, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (trajectory_id, run_id, case_id, case_name, json.dumps(steps), _now()),
+            )
+            self._db.commit()
+            row = self._db.execute("SELECT * FROM trajectories WHERE id = ?", (trajectory_id,)).fetchone()
+        return self._trajectory(row)
+
+    def get_trajectory(self, run_id, case_id):
+        with self._lock:
+            row = self._db.execute(
+                "SELECT * FROM trajectories WHERE run_id = ? AND case_id = ? "
+                "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                (run_id, case_id),
+            ).fetchone()
+        return self._trajectory(row) if row else None
+
+    def list_trajectories(self, run_id):
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM trajectories WHERE run_id = ? ORDER BY created_at ASC, rowid ASC",
+                (run_id,),
+            ).fetchall()
+        return [self._trajectory(row) for row in rows]
+
+    # ---- monitoring
+    @staticmethod
+    def _monitoring(row):
+        item = dict(row)
+        item["passed"] = bool(item["passed"])
+        item["drift_detected"] = bool(item["drift_detected"])
+        return item
+
+    def add_monitoring_result(self, suite_id, input, actual_output, passed, reason=None,
+                              drift_detected=False):
+        result_id = str(uuid.uuid4())
+        with self._lock:
+            try:
+                self._db.execute(
+                    "INSERT INTO monitoring_results (id, suite_id, input, actual_output, passed, reason, "
+                    "drift_detected, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (result_id, suite_id, input, actual_output, int(bool(passed)), reason,
+                     int(bool(drift_detected)), _now()),
+                )
+            except sqlite3.IntegrityError:
+                self._db.rollback()
+                raise NotFound("That suite does not exist.") from None
+            self._db.commit()
+            row = self._db.execute(
+                "SELECT * FROM monitoring_results WHERE id = ?", (result_id,)
+            ).fetchone()
+        return self._monitoring(row)
+
+    def list_monitoring_results(self, suite_id, limit=100, drift_only=False):
+        sql = "SELECT * FROM monitoring_results WHERE suite_id = ?"
+        if drift_only:
+            sql += " AND drift_detected = 1"
+        sql += " ORDER BY created_at DESC, rowid DESC LIMIT ?"
+        with self._lock:
+            rows = self._db.execute(sql, (suite_id, int(limit))).fetchall()
+        return [self._monitoring(row) for row in rows]
+
+    # ---- dashboard
+    def dashboard_stats(self):
+        with self._lock:
+            row = self._db.execute(
+                "SELECT (SELECT COUNT(*) FROM test_suites) AS total_suites, "
+                "(SELECT COUNT(*) FROM test_cases) AS total_cases, "
+                "(SELECT COUNT(*) FROM test_runs) AS total_runs, "
+                "(SELECT COALESCE(SUM(passed), 0) FROM test_runs WHERE status = 'completed') AS passed, "
+                "(SELECT COALESCE(SUM(passed + failed), 0) FROM test_runs WHERE status = 'completed') AS total"
+            ).fetchone()
+        rate = round(row["passed"] / row["total"] * 100, 2) if row["total"] else 0
+        return {
+            "total_suites": row["total_suites"],
+            "total_cases": row["total_cases"],
+            "total_runs": row["total_runs"],
+            "overall_pass_rate": rate,
+        }

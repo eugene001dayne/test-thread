@@ -21,3 +21,16 @@ def isolated_settings(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     # Most tests call routes directly. The auth tests switch this off and set a key.
     monkeypatch.setenv("TESTTHREAD_AUTH_DISABLED", "true")
+
+
+@pytest.fixture(autouse=True)
+def isolated_store(monkeypatch, tmp_path):
+    """Every test gets its own empty database file, never a real one."""
+    import main
+
+    monkeypatch.setenv("TESTTHREAD_DB", str(tmp_path / "testthread.db"))
+    monkeypatch.setattr(main, "_store", None, raising=False)
+    yield
+    store = getattr(main, "_store", None)
+    if store is not None:
+        store.close()

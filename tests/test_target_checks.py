@@ -48,12 +48,10 @@ def run_suite():
     return asyncio.run(main._run_suite_logic("s1", None))
 
 
-def test_saving_a_suite_with_a_public_endpoint_works(monkeypatch):
-    db = FakeDb({})
-    monkeypatch.setattr(main, "db", db)
+def test_saving_a_suite_with_a_public_endpoint_works():
     response = client.post("/suites", json=SUITE_BODY)
     assert response.status_code == 200
-    assert db.writes == [("POST", "/test_suites")]
+    assert [s["agent_endpoint"] for s in main.get_store().list_suites()] == [PUBLIC_AGENT]
 
 
 @pytest.mark.parametrize(
@@ -66,14 +64,12 @@ def test_saving_a_suite_with_a_public_endpoint_works(monkeypatch):
         ("webhook_url", "file:///etc/passwd"),
     ],
 )
-def test_unsafe_urls_are_rejected_before_anything_is_saved(monkeypatch, field, value):
-    db = FakeDb({})
-    monkeypatch.setattr(main, "db", db)
+def test_unsafe_urls_are_rejected_before_anything_is_saved(field, value):
     response = client.post("/suites", json={**SUITE_BODY, field: value})
     assert response.status_code == 400
     assert field in response.json()["detail"]
     assert "s3cret" not in response.text
-    assert db.writes == []
+    assert main.get_store().list_suites() == []
 
 
 def test_local_endpoints_are_accepted_when_private_targets_are_allowed(monkeypatch):

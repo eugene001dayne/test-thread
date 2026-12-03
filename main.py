@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import threading
 import hmac
 import uuid
 import httpx
@@ -22,6 +23,7 @@ from judge.gate import JudgeGate
 from netguard import UnsafeTargetError, check_url
 from outbound import private_targets_allowed, safe_post
 from envfile import load_env_file
+from store import Store
 from cors_config import cors_options
 
 # ── Environment ──────────────────────────────────────────────────────────────
@@ -38,6 +40,19 @@ HEADERS = {
 
 def db():
     return httpx.Client(base_url=f"{SUPABASE_URL}/rest/v1", headers=HEADERS, timeout=30)
+
+# ── Local store ───────────────────────────────────────────────────────────────
+_store = None
+_store_lock = threading.Lock()
+
+
+def get_store():
+    """The local SQLite database, opened once. Set TESTTHREAD_DB to choose where the file lives."""
+    global _store
+    with _store_lock:
+        if _store is None:
+            _store = Store(os.environ.get("TESTTHREAD_DB") or "testthread.db")
+        return _store
 
 # ── App setup ─────────────────────────────────────────────────────────────────
 limiter = Limiter(key_func=get_remote_address)
@@ -510,25 +525,16 @@ def create_suite(body: SuiteCreate):
     check_target(body.agent_endpoint, "agent_endpoint")
     if body.webhook_url:
         check_target(body.webhook_url, "webhook_url")
-    row = {
-        "id": str(uuid.uuid4()),
-        "name": body.name,
-        "description": body.description,
-        "agent_endpoint": body.agent_endpoint,
-        "webhook_url": body.webhook_url,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-    }
-    with db() as client:
-        r = client.post("/test_suites", json=row)
-    if r.status_code not in (200, 201):
-        raise HTTPException(status_code=500, detail="Failed to create suite")
-    return r.json()[0] if isinstance(r.json(), list) else row
+    return get_store().create_suite(
+        body.name,
+        body.agent_endpoint,
+        description=body.description,
+        webhook_url=body.webhook_url,
+    )
 
 @app.get("/suites")
 def list_suites():
-    with db() as client:
-        r = client.get("/test_suites?select=*&order=created_at.desc")
-    return r.json() if r.status_code == 200 else []
+    return get_store().list_suites()
 
 # ── Cases ─────────────────────────────────────────────────────────────────────
 class CaseCreate(BaseModel):

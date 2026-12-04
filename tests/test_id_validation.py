@@ -49,14 +49,12 @@ def test_bad_ids_in_the_path_never_reach_the_database(monkeypatch, method, templ
     assert db.requests == []
 
 
-def test_a_real_uuid_passes_through_unchanged(monkeypatch):
-    db = RecordingDb()
-    monkeypatch.setattr(main, "db", db)
-    response = client.get(f"/suites/{GOOD}/cases")
+def test_a_real_uuid_reaches_the_store_unchanged():
+    suite = main.get_store().create_suite("demo", "http://8.8.8.8/chat")
+    case = main.get_store().add_case(suite["id"], "c", "in", "out")
+    response = client.get(f"/suites/{suite['id']}/cases")
     assert response.status_code == 200
-    assert len(db.requests) == 1
-    assert f"suite_id=eq.{GOOD}&select" in db.requests[0]
-
+    assert [c["id"] for c in response.json()] == [case["id"]]
 
 def test_uppercase_uuids_are_accepted(monkeypatch):
     monkeypatch.setattr(main, "db", RecordingDb())

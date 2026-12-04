@@ -6,11 +6,14 @@ import hmac
 import uuid
 import httpx
 import asyncio
+import csv
+import io
 from datetime import datetime, timezone
-from typing import Annotated, Optional, List
+from typing import Annotated, Any, List, Literal, Optional
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, StringConstraints, model_validator
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
@@ -23,7 +26,7 @@ from judge.gate import JudgeGate
 from netguard import UnsafeTargetError, check_url
 from outbound import private_targets_allowed, safe_post
 from envfile import load_env_file
-from store import Store
+from store import NotFound, Store
 from cors_config import cors_options
 
 # ── Environment ──────────────────────────────────────────────────────────────
@@ -537,69 +540,108 @@ def list_suites():
     return get_store().list_suites()
 
 # ── Cases ─────────────────────────────────────────────────────────────────────
+MatchType = Literal["contains", "exact", "regex", "semantic"]
+MATCH_TYPES = ("contains", "exact", "regex", "semantic")
+
+
 class CaseCreate(BaseModel):
     name: str
     description: Optional[str] = None
     input: str
     expected_output: str
-    match_type: Optional[str] = "contains"
+    match_type: Optional[MatchType] = "contains"
     source: Optional[str] = "manual"
+
+
+def check_regex(match_type, expected):
+    if match_type == "regex":
+        try:
+            re.compile(expected)
+        except re.error as err:
+            raise HTTPException(status_code=422, detail=f"expected_output is not a valid regex: {err}")
+
 
 @app.post("/suites/{suite_id}/cases")
 def add_case(suite_id: str, body: CaseCreate):
-    row = {
-        "id": str(uuid.uuid4()),
-        "suite_id": suite_id,
-        "name": body.name,
-        "description": body.description,
-        "input": body.input,
-        "expected_output": body.expected_output,
-        "match_type": body.match_type or "contains",
-        "source": body.source or "manual",
-        "created_at": datetime.now(timezone.utc).isoformat(),
-    }
-    with db() as client:
-        r = client.post("/test_cases", json=row)
-    if r.status_code not in (200, 201):
-        raise HTTPException(status_code=500, detail="Failed to add case")
-    return r.json()[0] if isinstance(r.json(), list) else row
+    match_type = body.match_type or "contains"
+    check_regex(match_type, body.expected_output)
+    try:
+        return get_store().add_case(
+            suite_id.lower(),
+            body.name,
+            body.input,
+            body.expected_output,
+            match_type=match_type,
+            description=body.description,
+            source=body.source or "manual",
+        )
+    except NotFound:
+        raise HTTPException(status_code=404, detail="Suite not found") from None
+
 
 @app.get("/suites/{suite_id}/cases")
 def list_cases(suite_id: str):
-    with db() as client:
-        r = client.get(f"/test_cases?suite_id=eq.{suite_id}&select=*&order=created_at.asc")
-    return r.json() if r.status_code == 200 else []
+    return get_store().list_cases(suite_id.lower())
+
 
 # ── CSV import ────────────────────────────────────────────────────────────────
+REQUIRED_CSV_COLUMNS = ("name", "input", "expected_output")
+MAX_CSV_ROWS = 1000
+
+
+def import_csv_text(suite_id, text):
+    reader = csv.DictReader(io.StringIO(text))
+    headers = [(h or "").strip() for h in (reader.fieldnames or [])]
+    if any(column not in headers for column in REQUIRED_CSV_COLUMNS):
+        raise HTTPException(
+            status_code=400,
+            detail="The CSV needs these columns: " + ", ".join(REQUIRED_CSV_COLUMNS) + ".",
+        )
+    reader.fieldnames = headers
+    rows = list(reader)
+    if not rows:
+        raise HTTPException(status_code=400, detail="The CSV needs a header and at least one row.")
+    if len(rows) > MAX_CSV_ROWS:
+        raise HTTPException(status_code=400, detail=f"The CSV has more than {MAX_CSV_ROWS} rows.")
+    store = get_store()
+    if store.get_suite(suite_id) is None:
+        raise HTTPException(status_code=404, detail="Suite not found")
+
+    imported, skipped = [], 0
+    for row in rows:
+        name = (row.get("name") or "").strip()
+        case_input = (row.get("input") or "").strip()
+        expected = (row.get("expected_output") or "").strip()
+        match_type = (row.get("match_type") or "contains").strip().lower()
+        valid = bool(name and case_input and expected) and match_type in MATCH_TYPES
+        if valid and match_type == "regex":
+            try:
+                re.compile(expected)
+            except re.error:
+                valid = False
+        if not valid:
+            skipped += 1
+            continue
+        store.add_case(
+            suite_id,
+            name,
+            case_input,
+            expected,
+            match_type=match_type,
+            description=(row.get("description") or "").strip() or None,
+        )
+        imported.append(name)
+    return {"imported": len(imported), "skipped": skipped, "cases": imported}
+
+
 @app.post("/suites/{suite_id}/import-csv")
 async def import_csv(suite_id: str, request: Request):
-    body = await request.body()
-    text = body.decode("utf-8")
-    lines = [l for l in text.strip().splitlines() if l.strip()]
-    if len(lines) < 2:
-        raise HTTPException(status_code=400, detail="CSV must have header + at least one row")
-    headers = [h.strip() for h in lines[0].split(",")]
-    added = []
-    with db() as client:
-        for line in lines[1:]:
-            parts = [p.strip() for p in line.split(",")]
-            row_data = dict(zip(headers, parts))
-            if not all(k in row_data for k in ("name", "input", "expected_output")):
-                continue
-            row = {
-                "id": str(uuid.uuid4()),
-                "suite_id": suite_id,
-                "name": row_data["name"],
-                "input": row_data["input"],
-                "expected_output": row_data["expected_output"],
-                "match_type": row_data.get("match_type", "contains"),
-                "description": row_data.get("description"),
-                "source": "manual",
-                "created_at": datetime.now(timezone.utc).isoformat(),
-            }
-            client.post("/test_cases", json=row)
-            added.append(row["name"])
-    return {"imported": len(added), "cases": added}
+    raw = await request.body()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise HTTPException(status_code=400, detail="The CSV must be UTF-8 text.") from None
+    return await run_in_threadpool(import_csv_text, suite_id.lower(), text)
 
 # ── Run suite ─────────────────────────────────────────────────────────────────
 class RunRequest(BaseModel):
@@ -636,14 +678,38 @@ def get_schedule(suite_id: str):
     return data[0]
 
 # ── Trajectory assertions ─────────────────────────────────────────────────────
+AssertionType = Literal[
+    "tool_called", "tool_not_called", "max_steps", "min_steps", "tool_order", "action_called"
+]
+
+
+class TrajectoryAssertion(BaseModel):
+    type: AssertionType
+    value: Any
+
+    @model_validator(mode="after")
+    def check_value(self):
+        value = self.value
+        if self.type in ("max_steps", "min_steps"):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError("value must be a whole number of steps, 0 or more")
+        elif self.type == "tool_order":
+            names = [value] if isinstance(value, str) else value
+            if not isinstance(names, list) or not names or not all(
+                isinstance(n, str) and n.strip() for n in names
+            ):
+                raise ValueError("value must be a tool name or a list of tool names")
+        elif not isinstance(value, str) or not value.strip():
+            raise ValueError("value must be a name")
+        return self
+
+
 @app.post("/suites/{suite_id}/cases/{case_id}/assertions")
-def set_assertions(suite_id: str, case_id: str, assertions: list):
-    with db() as client:
-        r = client.patch(
-            f"/test_cases?id=eq.{case_id}&suite_id=eq.{suite_id}",
-            json={"trajectory_assertions": assertions},
-        )
-    return {"case_id": case_id, "assertions": assertions}
+def set_assertions(suite_id: str, case_id: str, assertions: List[TrajectoryAssertion]):
+    plain = [a.model_dump() for a in assertions]
+    if not get_store().set_assertions(suite_id.lower(), case_id.lower(), plain):
+        raise HTTPException(status_code=404, detail="Case not found")
+    return {"case_id": case_id, "assertions": plain}
 
 class TrajectorySubmit(BaseModel):
     run_id: UuidStr

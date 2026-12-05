@@ -431,3 +431,17 @@ class Store:
             "total_runs": row["total_runs"],
             "overall_pass_rate": rate,
         }
+   
+    def fail_run(self, run_id):
+        """Mark a run that is still running as failed. Runs already finished are left alone."""
+        with self._lock:
+            self._db.execute(
+                "UPDATE test_runs SET status = 'failed', completed_at = ? "
+                "WHERE id = ? AND status = 'running'",
+                (_now(), run_id),
+            )
+            self._db.commit()
+        run = self.get_run(run_id)
+        if run is None:
+            raise NotFound("That run does not exist.")
+        return run

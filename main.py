@@ -8,6 +8,7 @@ import httpx
 import asyncio
 import csv
 import io
+import time
 from datetime import datetime, timezone
 from typing import Annotated, Any, List, Literal, Optional
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -305,201 +306,155 @@ async def run_scheduled_suites():
                 pass
 
 # ── Core suite runner ─────────────────────────────────────────────────────────
-async def _run_suite_logic(suite_id: str, gemini_key: Optional[str]):
-    with db() as client:
-        sr = client.get(f"/test_suites?id=eq.{suite_id}&select=*")
-        if sr.status_code != 200 or not sr.json():
-            raise HTTPException(status_code=404, detail="Suite not found")
-        suite = sr.json()[0]
+AGENT_TIMEOUT = 30
+MAX_ERROR_BODY = 2000
 
-        cr = client.get(f"/test_cases?suite_id=eq.{suite_id}&select=*")
-        cases = cr.json() if cr.status_code == 200 else []
 
-    if not cases:
-        raise HTTPException(status_code=400, detail="No test cases in this suite")
-
-    # Suites saved before the guard existed, or whose DNS changed, are checked again here.
-    check_target(suite["agent_endpoint"], "agent_endpoint")
-
-    run_id = str(uuid.uuid4())
-    with db() as client:
-        client.post(
-            "/test_runs",
-            json={
-                "id": run_id,
-                "suite_id": suite_id,
-                "status": "running",
-                "total": len(cases),
-                "passed": 0,
-                "failed": 0,
-                "created_at": datetime.now(timezone.utc).isoformat(),
-            },
+def call_agent(suite, case, run_id, allow_private):
+    """Ask the agent one question. Returns (output_text, latency_ms, problem_or_None)."""
+    started = time.monotonic()
+    try:
+        response = safe_post(
+            suite["agent_endpoint"],
+            json={"input": case["input"]},
+            timeout=AGENT_TIMEOUT,
+            allow_private=allow_private,
+            headers={"X-TestThread-Run-Id": run_id, "X-TestThread-Case-Id": case["id"]},
         )
+    except UnsafeTargetError as err:
+        return "", int((time.monotonic() - started) * 1000), f"Agent call refused: {err}"
+    except httpx.TimeoutException:
+        return "", int((time.monotonic() - started) * 1000), "Agent call failed: timed out"
+    except Exception as err:
+        return "", int((time.monotonic() - started) * 1000), f"Agent call failed ({type(err).__name__})"
 
+    latency_ms = int((time.monotonic() - started) * 1000)
+    if response.status_code >= 400:
+        return response.text[:MAX_ERROR_BODY], latency_ms, f"Agent returned HTTP {response.status_code}"
+    output = response.text
+    try:
+        data = response.json()
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        output = data.get("output") or data.get("response") or data.get("result") or response.text
+    return str(output), latency_ms, None
+
+
+def run_cases(store, suite, cases, run_id, judge_api_key, allow_private):
+    gate = JudgeGate(ask_judge)
+    diagnoser = Diagnoser(gate)
     results = []
     total_latency = 0
     total_cost = 0.0
-    gate = JudgeGate(ask_judge)
-    diagnoser = Diagnoser(gate)
 
     for case in cases:
-        result_id = str(uuid.uuid4())
-        start = datetime.now(timezone.utc)
-        actual_output = None
-        latency_ms = None
-        pii_result = {"detected": False, "types": []}
-        cost_info = {"input_tokens": 0, "output_tokens": 0, "estimated_cost_usd": 0.0}
-
-        try:
-            resp = safe_post(
-                suite["agent_endpoint"],
-                json={"input": case["input"]},
-                timeout=30,
-                allow_private=private_targets_allowed(os.environ),
-            )
-            end = datetime.now(timezone.utc)
-            latency_ms = int((end - start).total_seconds() * 1000)
-            total_latency += latency_ms
-            actual_output = resp.text
-            try:
-                data = resp.json()
-                actual_output = (
-                    data.get("output")
-                    or data.get("response")
-                    or data.get("result")
-                    or resp.text
-                )
-            except Exception:
-                pass
-        except Exception as e:
-            end = datetime.now(timezone.utc)
-            latency_ms = int((end - start).total_seconds() * 1000)
-            actual_output = f"[Error: {str(e)}]"
-
-        match_result = evaluate_match(
-            actual_output, case["expected_output"], case.get("match_type", "contains"), gemini_key, judge=gate
-        )
-
-        pii_result = detect_pii(actual_output or "")
-        if pii_result["detected"]:
-            match_result["passed"] = False
-            match_result["reason"] = f"PII detected: {', '.join(pii_result['types'])}"
-
-        cost_info = estimate_cost(case["input"], actual_output or "")
-        total_cost += cost_info["estimated_cost_usd"]
-
+        actual_output, latency_ms, problem = call_agent(suite, case, run_id, allow_private)
+        total_latency += latency_ms
+        cost = estimate_cost(case["input"], actual_output)
+        total_cost += cost["estimated_cost_usd"]
+        pii = {"detected": False, "types": []}
         diagnosis = None
-        if not match_result["passed"]:
-            diagnosis = diagnoser.diagnose(case, actual_output, match_result.get("reason", ""))
-
         traj_passed = None
         traj_failures = None
-        assertions = case.get("trajectory_assertions")
-        if assertions:
-            with db() as client:
-                tr = client.get(f"/trajectories?run_id=eq.{run_id}&case_id=eq.{case['id']}&select=*")
-                trajs = tr.json() if tr.status_code == 200 else []
-            if trajs:
-                traj_eval = evaluate_trajectory(trajs[0].get("steps", []), assertions)
-                traj_passed = traj_eval["passed"]
-                traj_failures = traj_eval["failures"]
-                if not traj_passed:
-                    match_result["passed"] = False
 
-        status = "passed" if match_result["passed"] else "failed"
+        if problem is not None:
+            passed, reason = False, problem
+        else:
+            match = evaluate_match(
+                actual_output, case["expected_output"], case["match_type"],
+                api_key=judge_api_key, judge=gate,
+            )
+            passed, reason = match["passed"], match["reason"]
+            pii = detect_pii(actual_output)
+            if pii["detected"]:
+                passed = False
+                reason = f"PII detected: {', '.join(pii['types'])}"
+            if not passed:
+                diagnosis = diagnoser.diagnose(case, actual_output, reason or "")
 
-        result_row = {
-            "id": result_id,
-            "run_id": run_id,
-            "case_id": case["id"],
-            "case_name": case["name"],
-            "status": status,
-            "actual_output": actual_output,
-            "reason": match_result.get("reason"),
-            "diagnosis": diagnosis,
-            "latency_ms": latency_ms,
-            "pii_detected": pii_result["detected"],
-            "pii_types": ", ".join(pii_result["types"]) if pii_result["types"] else None,
-            "input_tokens": cost_info["input_tokens"],
-            "output_tokens": cost_info["output_tokens"],
-            "estimated_cost_usd": cost_info["estimated_cost_usd"],
-            "trajectory_passed": traj_passed,
-            "trajectory_failures": traj_failures,
-            "created_at": datetime.now(timezone.utc).isoformat(),
-        }
-        results.append(result_row)
+            assertions = case.get("trajectory_assertions")
+            if assertions:
+                trajectory = store.get_trajectory(run_id, case["id"])
+                if trajectory:
+                    outcome = evaluate_trajectory(trajectory["steps"], assertions)
+                    traj_passed = outcome["passed"]
+                    traj_failures = outcome["failures"]
+                    if not traj_passed:
+                        passed = False
+                        reason = reason or "Trajectory check failed: " + "; ".join(traj_failures)
 
-        with db() as client:
-            client.post("/test_results", json=result_row)
-
-    passed_count = sum(1 for r in results if r["status"] == "passed")
-    failed_count = len(results) - passed_count
-    avg_latency = int(total_latency / len(results)) if results else None
-    curr_pass_rate = round((passed_count / len(results)) * 100, 2) if results else 0
-
-    # Regression check
-    prev_pass_rate = None
-    regression = False
-    with db() as client:
-        prev_r = client.get(
-            f"/test_runs?suite_id=eq.{suite_id}&status=eq.completed&order=created_at.desc&limit=1&select=curr_pass_rate"
+        results.append(
+            store.add_result(
+                run_id, case["id"], case["name"], "passed" if passed else "failed",
+                actual_output=actual_output, reason=reason, diagnosis=diagnosis,
+                latency_ms=latency_ms, pii_detected=pii["detected"],
+                pii_types=", ".join(pii["types"]) or None,
+                input_tokens=cost["input_tokens"], output_tokens=cost["output_tokens"],
+                estimated_cost_usd=cost["estimated_cost_usd"],
+                trajectory_passed=traj_passed, trajectory_failures=traj_failures,
+            )
         )
-        prev_runs = prev_r.json() if prev_r.status_code == 200 else []
-    if prev_runs and prev_runs[0].get("curr_pass_rate") is not None:
-        prev_pass_rate = float(prev_runs[0]["curr_pass_rate"])
-        regression = curr_pass_rate < prev_pass_rate
+    return results, total_latency, total_cost
 
-    with db() as client:
-        client.patch(
-            f"/test_runs?id=eq.{run_id}",
-            json={
-                "status": "completed",
-                "passed": passed_count,
-                "failed": failed_count,
-                "avg_latency_ms": avg_latency,
-                "regression": regression,
-                "prev_pass_rate": prev_pass_rate,
-                "curr_pass_rate": curr_pass_rate,
-                "estimated_cost_usd": round(total_cost, 6),
-                "completed_at": datetime.now(timezone.utc).isoformat(),
-            },
+
+def execute_run(suite_id, judge_api_key=None):
+    """Run every case of a suite. Plain (blocking) code: callers run it on a worker thread."""
+    store = get_store()
+    suite = store.get_suite(suite_id)
+    if suite is None:
+        raise HTTPException(status_code=404, detail="Suite not found")
+    cases = store.list_cases(suite_id)
+    if not cases:
+        raise HTTPException(status_code=400, detail="No test cases in this suite")
+    check_target(suite["agent_endpoint"], "agent_endpoint")
+    allow_private = private_targets_allowed(os.environ)
+
+    run = store.create_run(suite_id, total=len(cases))
+    run_id = run["id"]
+    try:
+        results, total_latency, total_cost = run_cases(
+            store, suite, cases, run_id, judge_api_key, allow_private
         )
+    except Exception:
+        store.fail_run(run_id)
+        raise
 
-    # Webhooks
-    webhook_url = suite.get("webhook_url")
-    if webhook_url and (failed_count > 0 or regression):
+    total = len(results)
+    passed = sum(1 for r in results if r["status"] == "passed")
+    failed = total - passed
+    avg_latency = int(total_latency / total)
+    curr_pass_rate = round(passed / total * 100, 2)
+
+    previous = store.last_completed_run(suite_id)
+    prev_pass_rate = previous["curr_pass_rate"] if previous else None
+    regression = prev_pass_rate is not None and curr_pass_rate < prev_pass_rate
+
+    store.complete_run(
+        run_id, passed, failed, avg_latency_ms=avg_latency, regression=regression,
+        prev_pass_rate=prev_pass_rate, curr_pass_rate=curr_pass_rate,
+        estimated_cost_usd=round(total_cost, 6),
+    )
+
+    if suite["webhook_url"] and (failed > 0 or regression):
         fire_webhook(
-            webhook_url,
+            suite["webhook_url"],
             {
-                "event": "testthread.run_complete",
-                "suite_id": suite_id,
-                "run_id": run_id,
-                "passed": passed_count,
-                "failed": failed_count,
-                "curr_pass_rate": curr_pass_rate,
-                "prev_pass_rate": prev_pass_rate,
-                "regression": regression,
+                "event": "testthread.run_complete", "suite_id": suite_id, "run_id": run_id,
+                "passed": passed, "failed": failed, "curr_pass_rate": curr_pass_rate,
+                "prev_pass_rate": prev_pass_rate, "regression": regression,
             },
         )
 
-    regression_message = None
+    message = None
     if regression:
-        regression_message = f"⚠️ Regression detected. Pass rate dropped from {prev_pass_rate}% to {curr_pass_rate}%"
-
+        message = f"Regression detected. Pass rate dropped from {prev_pass_rate}% to {curr_pass_rate}%"
     return {
-        "run_id": run_id,
-        "suite_id": suite_id,
-        "status": "completed",
-        "total": len(cases),
-        "passed": passed_count,
-        "failed": failed_count,
-        "avg_latency_ms": avg_latency,
-        "estimated_cost_usd": round(total_cost, 6),
-        "curr_pass_rate": curr_pass_rate,
-        "prev_pass_rate": prev_pass_rate,
-        "regression": regression,
-        "regression_message": regression_message,
-        "results": results,
+        "run_id": run_id, "suite_id": suite_id, "status": "completed", "total": total,
+        "passed": passed, "failed": failed, "avg_latency_ms": avg_latency,
+        "estimated_cost_usd": round(total_cost, 6), "curr_pass_rate": curr_pass_rate,
+        "prev_pass_rate": prev_pass_rate, "regression": regression,
+        "regression_message": message, "results": results,
     }
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -650,7 +605,7 @@ class RunRequest(BaseModel):
 @app.post("/suites/{suite_id}/run")
 @limiter.limit("10/minute")
 async def run_suite(request: Request, suite_id: str, body: RunRequest = RunRequest()):
-    return await _run_suite_logic(suite_id, body.gemini_key)
+    return await run_in_threadpool(execute_run, suite_id.lower(), body.gemini_key)
 
 # ── Schedule ──────────────────────────────────────────────────────────────────
 class ScheduleSet(BaseModel):
@@ -745,7 +700,7 @@ class TriggerRequest(BaseModel):
 @app.post("/trigger")
 @limiter.limit("10/minute")
 async def trigger_run(request: Request, body: TriggerRequest):
-    return await _run_suite_logic(body.suite_id, body.gemini_key)
+    return await run_in_threadpool(execute_run, body.suite_id.lower(), body.gemini_key)
 
 # ── Judge helpers ─────────────────────────────────────────────────────────────
 def ask_judge(prompt: str, api_key: Optional[str] = None):

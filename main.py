@@ -4,9 +4,7 @@ import json
 import logging
 import threading
 import hmac
-import uuid
 import httpx
-import asyncio
 import csv
 import io
 import time
@@ -35,18 +33,6 @@ logger = logging.getLogger("testthread")
 
 # ── Environment ──────────────────────────────────────────────────────────────
 load_env_file(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"), os.environ)
-SUPABASE_URL = os.getenv("SUPABASE_URL")
-SUPABASE_KEY = os.getenv("SUPABASE_KEY")
-
-HEADERS = {
-    "apikey": SUPABASE_KEY,
-    "Authorization": f"Bearer {SUPABASE_KEY}",
-    "Content-Type": "application/json",
-    "Prefer": "return=representation",
-}
-
-def db():
-    return httpx.Client(base_url=f"{SUPABASE_URL}/rest/v1", headers=HEADERS, timeout=30)
 
 # ── Local store ───────────────────────────────────────────────────────────────
 _store = None

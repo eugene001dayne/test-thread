@@ -294,8 +294,8 @@ git clone https://github.com/eugene001dayne/test-thread.git
 cd test-thread
 pip install -r requirements.txt
 
-# Set environment variables
-# SUPABASE_URL, SUPABASE_KEY, GEMINI_API_KEY
+# Copy the example settings, then fill in your own values (judge model, API key)
+cp .env.example .env
 
 python -m uvicorn main:app --reload
 ```

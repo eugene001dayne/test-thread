@@ -1,4 +1,3 @@
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -26,27 +25,21 @@ ID_ROUTES = [
 ]
 
 
-class RecordingDb:
-    def __init__(self):
-        self.requests = []
+@pytest.fixture
+def no_store(monkeypatch):
+    """Fails the test if the route touches the database at all."""
+    def refuse():
+        raise AssertionError("the database must not be reached")
 
-    def __call__(self):
-        def handler(request):
-            self.requests.append(str(request.url))
-            return httpx.Response(200, json=[])
-
-        return httpx.Client(base_url="http://fake", transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(main, "get_store", refuse)
 
 
 @pytest.mark.parametrize("bad", BAD_IDS)
 @pytest.mark.parametrize("method, template", ID_ROUTES)
-def test_bad_ids_in_the_path_never_reach_the_database(monkeypatch, method, template, bad):
-    db = RecordingDb()
-    monkeypatch.setattr(main, "db", db)
+def test_bad_ids_in_the_path_never_reach_the_database(no_store, method, template, bad):
     kwargs = {"json": {"schedule": "daily", "schedule_enabled": True}} if method == "POST" else {}
     response = client.request(method, template.replace("{id}", bad), **kwargs)
     assert response.status_code in (404, 422)
-    assert db.requests == []
 
 
 def test_a_real_uuid_reaches_the_store_unchanged():
@@ -56,8 +49,7 @@ def test_a_real_uuid_reaches_the_store_unchanged():
     assert response.status_code == 200
     assert [c["id"] for c in response.json()] == [case["id"]]
 
-def test_uppercase_uuids_are_accepted(monkeypatch):
-    monkeypatch.setattr(main, "db", RecordingDb())
+def test_uppercase_uuids_are_accepted():
     assert client.get(f"/suites/{GOOD.upper()}/cases").status_code == 200
 
 
@@ -70,13 +62,10 @@ def test_uppercase_uuids_are_accepted(monkeypatch):
         ("/trajectory", {"run_id": GOOD, "case_id": "{bad}", "steps": []}),
     ],
 )
-def test_bad_ids_in_request_bodies_are_rejected(monkeypatch, path, body):
-    db = RecordingDb()
-    monkeypatch.setattr(main, "db", db)
+def test_bad_ids_in_request_bodies_are_rejected(no_store, path, body):
     payload = {k: ("abc&select=*" if v == "{bad}" else v) for k, v in body.items()}
     response = client.post(path, json=payload)
     assert response.status_code == 422
-    assert db.requests == []
 
 
 def test_real_uuids_in_a_request_body_still_work():

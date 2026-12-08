@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import logging
 import threading
 import hmac
 import uuid
@@ -14,7 +15,7 @@ from typing import Annotated, Any, List, Literal, Optional
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, StringConstraints, model_validator
+from pydantic import BaseModel, StrictInt, StrictStr, StringConstraints, model_validator
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
@@ -29,6 +30,8 @@ from outbound import private_targets_allowed, safe_post
 from envfile import load_env_file
 from store import NotFound, Store
 from cors_config import cors_options
+
+logger = logging.getLogger("testthread")
 
 # ── Environment ──────────────────────────────────────────────────────────────
 load_env_file(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"), os.environ)
@@ -118,7 +121,11 @@ scheduler = AsyncIOScheduler()
 
 @app.on_event("startup")
 async def startup():
-    scheduler.add_job(run_scheduled_suites, "interval", minutes=30)
+    # A plain function: APScheduler runs it on a worker thread. A laptop that slept still
+    # catches up once (coalesce) instead of skipping the check (misfire_grace_time=None).
+    scheduler.add_job(
+        run_scheduled_suites, "interval", minutes=30, coalesce=True, misfire_grace_time=None
+    )
     scheduler.start()
 
 @app.on_event("shutdown")
@@ -271,39 +278,41 @@ def fire_webhook(url: str, payload: dict):
         pass
 
 # ── Scheduler function ────────────────────────────────────────────────────────
-async def run_scheduled_suites():
-    with db() as client:
-        r = client.get("/test_suites", params={"schedule_enabled": "eq.true", "select": "*"})
-        suites = r.json() if r.status_code == 200 else []
-    for suite in suites:
-        schedule = suite.get("schedule")
-        last_run = suite.get("last_scheduled_run")
-        now = datetime.now(timezone.utc)
-        should_run = False
-        if not last_run:
-            should_run = True
-        else:
-            try:
-                last_dt = datetime.fromisoformat(last_run.replace("Z", "+00:00"))
-                delta = (now - last_dt).total_seconds()
-                if schedule == "hourly" and delta >= 3600:
-                    should_run = True
-                elif schedule == "daily" and delta >= 86400:
-                    should_run = True
-                elif schedule == "weekly" and delta >= 604800:
-                    should_run = True
-            except Exception:
-                pass
-        if should_run:
-            try:
-                await _run_suite_logic(suite["id"], None)
-                with db() as client:
-                    client.patch(
-                        f"/test_suites?id=eq.{suite['id']}",
-                        json={"last_scheduled_run": now.isoformat()},
-                    )
-            except Exception:
-                pass
+SCHEDULE_SECONDS = {"hourly": 3600, "daily": 86400, "weekly": 604800}
+
+
+def schedule_due(schedule, last_run, now):
+    """True when a suite on this schedule, last run at last_run (ISO text or None), should run now."""
+    period = SCHEDULE_SECONDS.get(schedule)
+    if period is None:
+        return False
+    if not last_run:
+        return True
+    try:
+        last = datetime.fromisoformat(last_run.replace("Z", "+00:00"))
+    except (AttributeError, TypeError, ValueError):
+        return True  # unreadable: run now, and the fresh timestamp repairs it
+    if last.tzinfo is None:
+        last = last.replace(tzinfo=timezone.utc)
+    return (now - last).total_seconds() >= period
+
+
+def run_scheduled_suites(now=None):
+    """Run every scheduled suite that is due. Returns {suite_id: run_id, or None if it failed}."""
+    now = now or datetime.now(timezone.utc)
+    store = get_store()
+    outcome = {}
+    for suite in store.list_scheduled_suites():
+        if not schedule_due(suite["schedule"], suite["last_scheduled_run"], now):
+            continue
+        try:
+            outcome[suite["id"]] = execute_run(suite["id"])["run_id"]
+        except Exception as err:
+            logger.warning("Scheduled run of suite %s failed: %s", suite["id"], getattr(err, "detail", err))
+            outcome[suite["id"]] = None
+        # Recorded either way, so a broken suite is retried next period, not every 30 minutes.
+        store.mark_scheduled_run(suite["id"], now.isoformat())
+    return outcome
 
 # ── Core suite runner ─────────────────────────────────────────────────────────
 AGENT_TIMEOUT = 30
@@ -614,23 +623,19 @@ class ScheduleSet(BaseModel):
 
 @app.post("/suites/{suite_id}/schedule")
 def set_schedule(suite_id: str, body: ScheduleSet):
-    if body.schedule not in ("hourly", "daily", "weekly"):
+    if body.schedule not in SCHEDULE_SECONDS:
         raise HTTPException(status_code=400, detail="schedule must be hourly, daily, or weekly")
-    with db() as client:
-        r = client.patch(
-            f"/test_suites?id=eq.{suite_id}",
-            json={"schedule": body.schedule, "schedule_enabled": body.schedule_enabled},
-        )
+    suite_id = suite_id.lower()
+    if not get_store().set_schedule(suite_id, body.schedule, body.schedule_enabled):
+        raise HTTPException(status_code=404, detail="Suite not found")
     return {"suite_id": suite_id, "schedule": body.schedule, "schedule_enabled": body.schedule_enabled}
 
 @app.get("/suites/{suite_id}/schedule")
 def get_schedule(suite_id: str):
-    with db() as client:
-        r = client.get(f"/test_suites?id=eq.{suite_id}&select=schedule,schedule_enabled,last_scheduled_run")
-    data = r.json()
-    if not data:
+    suite = get_store().get_suite(suite_id.lower())
+    if suite is None:
         raise HTTPException(status_code=404, detail="Suite not found")
-    return data[0]
+    return {key: suite[key] for key in ("schedule", "schedule_enabled", "last_scheduled_run")}
 
 # ── Trajectory assertions ─────────────────────────────────────────────────────
 AssertionType = Literal[
@@ -666,31 +671,32 @@ def set_assertions(suite_id: str, case_id: str, assertions: List[TrajectoryAsser
         raise HTTPException(status_code=404, detail="Case not found")
     return {"case_id": case_id, "assertions": plain}
 
+class TrajectoryStep(BaseModel):
+    """One step an agent took. Extra fields (args, output, ...) are kept as sent."""
+    model_config = {"extra": "allow"}
+
+    order: Optional[StrictInt] = None
+    tool: Optional[StrictStr] = None
+    action: Optional[StrictStr] = None
+
+
 class TrajectorySubmit(BaseModel):
     run_id: UuidStr
     case_id: UuidStr
-    steps: list
+    steps: List[TrajectoryStep]
     case_name: Optional[str] = None
 
 @app.post("/trajectory")
 def submit_trajectory(body: TrajectorySubmit):
-    row = {
-        "id": str(uuid.uuid4()),
-        "run_id": body.run_id,
-        "case_id": body.case_id,
-        "case_name": body.case_name,
-        "steps": body.steps,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-    }
-    with db() as client:
-        r = client.post("/trajectories", json=row)
-    return {"trajectory_id": row["id"], "steps": len(body.steps)}
+    steps = [step.model_dump(exclude_unset=True) for step in body.steps]
+    saved = get_store().add_trajectory(
+        body.run_id.lower(), body.case_id.lower(), steps, case_name=body.case_name
+    )
+    return {"trajectory_id": saved["id"], "steps": len(steps)}
 
 @app.get("/trajectories/{run_id}")
 def get_trajectories(run_id: str):
-    with db() as client:
-        r = client.get(f"/trajectories?run_id=eq.{run_id}&select=*")
-    return r.json() if r.status_code == 200 else []
+    return get_store().list_trajectories(run_id.lower())
 
 # ── CI/CD trigger ─────────────────────────────────────────────────────────────
 class TriggerRequest(BaseModel):
@@ -737,44 +743,20 @@ def diagnose(body: DiagnoseRequest):
 # ── Runs ──────────────────────────────────────────────────────────────────────
 @app.get("/runs")
 def list_runs():
-    with db() as client:
-        r = client.get("/test_runs?select=*&order=created_at.desc&limit=50")
-    return r.json() if r.status_code == 200 else []
+    return get_store().list_runs()
 
 @app.get("/runs/{run_id}")
 def get_run(run_id: str):
-    with db() as client:
-        rr = client.get(f"/test_runs?id=eq.{run_id}&select=*")
-        run = rr.json()
-        if not run:
-            raise HTTPException(status_code=404, detail="Run not found")
-        results_r = client.get(f"/test_results?run_id=eq.{run_id}&select=*")
-        results = results_r.json() if results_r.status_code == 200 else []
-    return {**run[0], "results": results}
+    store = get_store()
+    run = store.get_run(run_id.lower())
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    return {**run, "results": store.list_results(run["id"])}
 
 # ── Dashboard stats ───────────────────────────────────────────────────────────
 @app.get("/dashboard/stats")
 def dashboard_stats():
-    with db() as client:
-        suites_r = client.get("/test_suites?select=id")
-        cases_r = client.get("/test_cases?select=id")
-        runs_r = client.get("/test_runs?select=passed,failed,status")
-
-    suites = suites_r.json() if suites_r.status_code == 200 else []
-    cases = cases_r.json() if cases_r.status_code == 200 else []
-    runs = runs_r.json() if runs_r.status_code == 200 else []
-
-    completed = [r for r in runs if r.get("status") == "completed"]
-    total_passed = sum(r.get("passed", 0) for r in completed)
-    total_tests = sum(r.get("passed", 0) + r.get("failed", 0) for r in completed)
-    pass_rate = round((total_passed / total_tests) * 100, 2) if total_tests else 0
-
-    return {
-        "total_suites": len(suites),
-        "total_cases": len(cases),
-        "total_runs": len(runs),
-        "overall_pass_rate": pass_rate,
-    }
+    return get_store().dashboard_stats()
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # v0.11.0 — ADVERSARIAL TEST GENERATION
@@ -848,16 +830,11 @@ def generate_adversarial(suite_id: str, body: AdversarialRequest):
         )
 
     # Load existing cases to understand what the agent does
-    with db() as client:
-        suite_r = client.get(f"/test_suites?id=eq.{suite_id}&select=*")
-        suite = suite_r.json()
-        if not suite:
-            raise HTTPException(status_code=404, detail="Suite not found")
-
-        cases_r = client.get(
-            f"/test_cases?suite_id=eq.{suite_id}&select=name,input,expected_output,match_type&order=created_at.asc&limit=20"
-        )
-        cases = cases_r.json() if cases_r.status_code == 200 else []
+    store = get_store()
+    suite_id = suite_id.lower()
+    if store.get_suite(suite_id) is None:
+        raise HTTPException(status_code=404, detail="Suite not found")
+    cases = store.list_cases(suite_id)[:20]
 
     if not cases:
         raise HTTPException(
@@ -946,6 +923,7 @@ Format:
 
 DRIFT_WINDOW = 20          # number of recent monitoring submissions to assess drift over
 DRIFT_THRESHOLD = 70.0     # pass rate below this triggers a drift alert
+DRIFT_MIN_SAMPLES = 5      # fewer samples than this are too few to call drift
 
 class MonitorRequest(BaseModel):
     suite_id: UuidStr
@@ -959,17 +937,12 @@ def monitor(body: MonitorRequest):
     Evaluates the actual_output against the suite's expected behaviors.
     Automatically fires a webhook and flags drift if the rolling pass rate drops below threshold.
     """
-    with db() as client:
-        suite_r = client.get(f"/test_suites?id=eq.{body.suite_id}&select=*")
-        suite = suite_r.json()
-        if not suite:
-            raise HTTPException(status_code=404, detail="Suite not found")
-        suite = suite[0]
-
-        cases_r = client.get(
-            f"/test_cases?suite_id=eq.{body.suite_id}&select=*&order=created_at.asc"
-        )
-        cases = cases_r.json() if cases_r.status_code == 200 else []
+    store = get_store()
+    suite_id = body.suite_id.lower()
+    suite = store.get_suite(suite_id)
+    if suite is None:
+        raise HTTPException(status_code=404, detail="Suite not found")
+    cases = store.list_cases(suite_id)
 
     if not cases:
         raise HTTPException(status_code=400, detail="Suite has no test cases to evaluate against")
@@ -990,7 +963,7 @@ def monitor(body: MonitorRequest):
         result = evaluate_match(
             body.actual_output,
             case["expected_output"],
-            case.get("match_type", "contains"),
+            case["match_type"],
             judge=gate,
         )
         if not result["passed"]:
@@ -1006,34 +979,18 @@ def monitor(body: MonitorRequest):
         reasons = [v["reason"] for v in violations if v.get("reason")]
         reason = f"{len(violations)}/{len(cases)} cases violated. " + "; ".join(reasons[:3])
 
-    # Check rolling drift
+    # Rolling drift over the newest samples, including this one
+    recent = store.list_monitoring_results(suite_id, limit=DRIFT_WINDOW - 1)
+    window = [passed] + [r["passed"] for r in recent]
     drift_detected = False
-    with db() as client:
-        recent_r = client.get(
-            f"/monitoring_results?suite_id=eq.{body.suite_id}&order=created_at.desc&limit={DRIFT_WINDOW}&select=passed"
-        )
-        recent = recent_r.json() if recent_r.status_code == 200 else []
+    if len(window) >= DRIFT_MIN_SAMPLES:
+        rolling_pass_rate = round(sum(window) / len(window) * 100, 2)
+        drift_detected = rolling_pass_rate < DRIFT_THRESHOLD
 
-    if len(recent) >= 5:  # need at least 5 submissions before assessing drift
-        recent_pass_count = sum(1 for r in recent if r.get("passed"))
-        rolling_pass_rate = round((recent_pass_count / len(recent)) * 100, 2)
-        if rolling_pass_rate < DRIFT_THRESHOLD:
-            drift_detected = True
-
-    # Save monitoring result
-    result_id = str(uuid.uuid4())
-    row = {
-        "id": result_id,
-        "suite_id": body.suite_id,
-        "input": body.input,
-        "actual_output": body.actual_output,
-        "passed": passed,
-        "reason": reason,
-        "drift_detected": drift_detected,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-    }
-    with db() as client:
-        client.post("/monitoring_results", json=row)
+    saved = store.add_monitoring_result(
+        suite_id, body.input, body.actual_output, passed,
+        reason=reason, drift_detected=drift_detected,
+    )
 
     # Fire webhook on drift
     webhook_url = suite.get("webhook_url")
@@ -1042,7 +999,7 @@ def monitor(body: MonitorRequest):
             webhook_url,
             {
                 "event": "testthread.drift_detected",
-                "suite_id": body.suite_id,
+                "suite_id": suite_id,
                 "drift_threshold": DRIFT_THRESHOLD,
                 "window_size": DRIFT_WINDOW,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -1050,8 +1007,8 @@ def monitor(body: MonitorRequest):
         )
 
     return {
-        "result_id": result_id,
-        "suite_id": body.suite_id,
+        "result_id": saved["id"],
+        "suite_id": suite_id,
         "passed": passed,
         "reason": reason,
         "drift_detected": drift_detected,
@@ -1065,21 +1022,13 @@ def get_drift(suite_id: str):
     Returns drift events and pass rate trend for a suite.
     Shows rolling pass rate over recent monitoring submissions.
     """
-    with db() as client:
-        suite_r = client.get(f"/test_suites?id=eq.{suite_id}&select=id,name")
-        suite = suite_r.json()
-        if not suite:
-            raise HTTPException(status_code=404, detail="Suite not found")
-
-        all_r = client.get(
-            f"/monitoring_results?suite_id=eq.{suite_id}&order=created_at.desc&limit=100&select=*"
-        )
-        all_results = all_r.json() if all_r.status_code == 200 else []
-
-        drift_r = client.get(
-            f"/monitoring_results?suite_id=eq.{suite_id}&drift_detected=eq.true&order=created_at.desc&select=*"
-        )
-        drift_events = drift_r.json() if drift_r.status_code == 200 else []
+    store = get_store()
+    suite_id = suite_id.lower()
+    suite = store.get_suite(suite_id)
+    if suite is None:
+        raise HTTPException(status_code=404, detail="Suite not found")
+    all_results = store.list_monitoring_results(suite_id, limit=100)
+    drift_events = store.list_monitoring_results(suite_id, limit=100, drift_only=True)
 
     total = len(all_results)
     passed_count = sum(1 for r in all_results if r.get("passed"))
@@ -1092,13 +1041,13 @@ def get_drift(suite_id: str):
 
     return {
         "suite_id": suite_id,
-        "suite_name": suite[0].get("name"),
+        "suite_name": suite["name"],
         "total_submissions": total,
         "overall_pass_rate": overall_pass_rate,
         "rolling_window_size": DRIFT_WINDOW,
         "rolling_pass_rate": window_pass_rate,
         "drift_threshold": DRIFT_THRESHOLD,
-        "drift_alert_active": window_pass_rate < DRIFT_THRESHOLD and len(window) >= 5,
+        "drift_alert_active": window_pass_rate < DRIFT_THRESHOLD and len(window) >= DRIFT_MIN_SAMPLES,
         "total_drift_events": len(drift_events),
         "recent_drift_events": drift_events[:10],
     }

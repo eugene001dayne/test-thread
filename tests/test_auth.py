@@ -1,4 +1,3 @@
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -7,16 +6,6 @@ import main
 client = TestClient(main.app)
 KEY = "k" * 32
 URL = "/suites"
-
-
-@pytest.fixture(autouse=True)
-def fake_db(monkeypatch):
-    def handler(request):
-        return httpx.Response(200, json=[{"id": "x"}])
-
-    monkeypatch.setattr(
-        main, "db", lambda: httpx.Client(base_url="http://fake", transport=httpx.MockTransport(handler))
-    )
 
 
 def with_key(monkeypatch, key=KEY):

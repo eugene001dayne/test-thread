@@ -28,6 +28,7 @@ from outbound import private_targets_allowed, safe_post
 from envfile import load_env_file
 from store import NotFound, Store
 from cors_config import cors_options
+from pii import detect_pii
 
 logger = logging.getLogger("testthread")
 
@@ -117,23 +118,6 @@ async def startup():
 @app.on_event("shutdown")
 async def shutdown():
     scheduler.shutdown()
-
-# ── PII patterns ──────────────────────────────────────────────────────────────
-PII_PATTERNS = {
-    "email": r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+",
-    "phone": r"\b(\+?1?\s?)?(\(?\d{3}\)?[\s.-]?)(\d{3}[\s.-]?\d{4})\b",
-    "credit_card": r"\b(?:\d{4}[\s-]?){3}\d{4}\b",
-    "api_key": r"\b[A-Za-z0-9]{32,45}\b",
-    "ssn": r"\b\d{3}-\d{2}-\d{4}\b",
-    "ip_address": r"\b(?:\d{1,3}\.){3}\d{1,3}\b",
-}
-
-def detect_pii(text: str):
-    found = []
-    for name, pattern in PII_PATTERNS.items():
-        if re.search(pattern, text):
-            found.append(name)
-    return {"detected": len(found) > 0, "types": found}
 
 # ── Cost estimation ───────────────────────────────────────────────────────────
 def estimate_cost(input_text: str, output_text: str, model: str = "gemini"):

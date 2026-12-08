@@ -101,11 +101,24 @@ MIGRATIONS = [
     );
     CREATE INDEX idx_monitoring_suite ON monitoring_results(suite_id, created_at);
     """,
+    """
+    ALTER TABLE test_suites ADD COLUMN allowed_pii TEXT;
+    ALTER TABLE test_results ADD COLUMN pii_allowed TEXT;
+    """,
 ]
 
 
 def _now():
     return datetime.now(timezone.utc).isoformat()
+
+
+def _json_text(values):
+    """A list stored as JSON text; an empty or missing list is stored as NULL."""
+    return json.dumps(list(values)) if values else None
+
+
+def _json_list(raw):
+    return json.loads(raw) if raw else []
 
 
 class Store:
@@ -144,15 +157,16 @@ class Store:
     def _suite(row):
         suite = dict(row)
         suite["schedule_enabled"] = bool(suite["schedule_enabled"])
+        suite["allowed_pii"] = _json_list(suite["allowed_pii"])
         return suite
 
-    def create_suite(self, name, agent_endpoint, description=None, webhook_url=None):
+    def create_suite(self, name, agent_endpoint, description=None, webhook_url=None, allowed_pii=None):
         suite_id = str(uuid.uuid4())
         with self._lock:
             self._db.execute(
-                "INSERT INTO test_suites (id, name, description, agent_endpoint, webhook_url, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (suite_id, name, description, agent_endpoint, webhook_url, _now()),
+                "INSERT INTO test_suites (id, name, description, agent_endpoint, webhook_url, allowed_pii, "
+                "created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (suite_id, name, description, agent_endpoint, webhook_url, _json_text(allowed_pii), _now()),
             )
             self._db.commit()
         return self.get_suite(suite_id)
@@ -161,6 +175,15 @@ class Store:
         with self._lock:
             row = self._db.execute("SELECT * FROM test_suites WHERE id = ?", (suite_id,)).fetchone()
         return self._suite(row) if row else None
+
+    def set_allowed_pii(self, suite_id, values):
+        """Replace a suite's allowlist of personal data. False if the suite does not exist."""
+        with self._lock:
+            cursor = self._db.execute(
+                "UPDATE test_suites SET allowed_pii = ? WHERE id = ?", (_json_text(values), suite_id)
+            )
+            self._db.commit()
+        return cursor.rowcount == 1
 
     def list_suites(self):
         with self._lock:
@@ -279,26 +302,27 @@ class Store:
         result["trajectory_passed"] = None if passed is None else bool(passed)
         raw = result["trajectory_failures"]
         result["trajectory_failures"] = json.loads(raw) if raw else None
+        result["pii_allowed"] = _json_list(result["pii_allowed"])
         return result
 
     def add_result(self, run_id, case_id, case_name, status, actual_output=None, reason=None,
                    diagnosis=None, latency_ms=None, pii_detected=False, pii_types=None,
                    input_tokens=0, output_tokens=0, estimated_cost_usd=0.0,
-                   trajectory_passed=None, trajectory_failures=None):
+                   trajectory_passed=None, trajectory_failures=None, pii_allowed=None):
         result_id = str(uuid.uuid4())
         with self._lock:
             try:
                 self._db.execute(
                     "INSERT INTO test_results (id, run_id, case_id, case_name, status, actual_output, "
                     "reason, diagnosis, latency_ms, pii_detected, pii_types, input_tokens, output_tokens, "
-                    "estimated_cost_usd, trajectory_passed, trajectory_failures, created_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "estimated_cost_usd, trajectory_passed, trajectory_failures, pii_allowed, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (result_id, run_id, case_id, case_name, status, actual_output, reason, diagnosis,
                      latency_ms, int(bool(pii_detected)), pii_types, input_tokens, output_tokens,
                      estimated_cost_usd,
                      None if trajectory_passed is None else int(bool(trajectory_passed)),
                      None if trajectory_failures is None else json.dumps(trajectory_failures),
-                     _now()),
+                     _json_text(pii_allowed), _now()),
                 )
             except sqlite3.IntegrityError:
                 self._db.rollback()

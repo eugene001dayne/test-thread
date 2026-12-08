@@ -79,9 +79,7 @@ def test_bad_ids_in_request_bodies_are_rejected(monkeypatch, path, body):
     assert db.requests == []
 
 
-def test_real_uuids_in_a_request_body_still_work(monkeypatch):
-    db = RecordingDb()
-    monkeypatch.setattr(main, "db", db)
+def test_real_uuids_in_a_request_body_still_work():
     response = client.post("/trajectory", json={"run_id": GOOD, "case_id": GOOD, "steps": []})
     assert response.status_code == 200
-    assert len(db.requests) == 1
+    assert main.get_store().get_trajectory(GOOD, GOOD) is not None

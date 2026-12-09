@@ -2,7 +2,7 @@ import httpx
 import pytest
 
 import main
-from main import detect_pii
+from pii import detect_pii
 
 
 def kinds(text):

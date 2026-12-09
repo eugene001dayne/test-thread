@@ -26,7 +26,7 @@ Define what your agent should do. TestThread runs it, checks the output, and tel
 - **4 Match Types** — contains, exact, regex, semantic (AI-powered)
 - **AI Diagnosis** — when a test fails, Gemini explains why and suggests a fix
 - **Regression Detection** — flags when pass rate drops vs the previous run
-- **PII Detection** — auto-fails if agent leaks emails, keys, SSNs, or credit cards
+- **PII Detection** — fails a case if the agent leaks API keys, SSNs or card numbers (always), or emails, phone numbers or public IP addresses (unless the suite lists that exact value in `allowed_pii`, such as the bot's own support address)
 - **Latency Tracking** — response time per test, average per run
 - **Cost Estimation** — estimated token cost per run
 - **Trajectory Assertions** — test agent steps, not just final output

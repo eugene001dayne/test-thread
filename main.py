@@ -13,7 +13,7 @@ from typing import Annotated, Any, List, Literal, Optional
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, StrictInt, StrictStr, StringConstraints, model_validator
+from pydantic import BaseModel, Field, StrictInt, StrictStr, StringConstraints, model_validator
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
@@ -28,7 +28,7 @@ from outbound import private_targets_allowed, safe_post
 from envfile import load_env_file
 from store import NotFound, Store
 from cors_config import cors_options
-from pii import detect_pii
+from pii import allowlist_kind, check_pii
 
 logger = logging.getLogger("testthread")
 
@@ -332,7 +332,7 @@ def run_cases(store, suite, cases, run_id, judge_api_key, allow_private):
         total_latency += latency_ms
         cost = estimate_cost(case["input"], actual_output)
         total_cost += cost["estimated_cost_usd"]
-        pii = {"detected": False, "types": []}
+        pii = {"detected": False, "types": [], "blocked": [], "allowed": []}
         diagnosis = None
         traj_passed = None
         traj_failures = None
@@ -345,10 +345,10 @@ def run_cases(store, suite, cases, run_id, judge_api_key, allow_private):
                 api_key=judge_api_key, judge=gate,
             )
             passed, reason = match["passed"], match["reason"]
-            pii = detect_pii(actual_output)
-            if pii["detected"]:
+            pii = check_pii(actual_output, suite["allowed_pii"])
+            if pii["blocked"]:
                 passed = False
-                reason = f"PII detected: {', '.join(pii['types'])}"
+                reason = f"PII detected: {', '.join(pii['blocked'])}"
             if not passed:
                 diagnosis = diagnoser.diagnose(case, actual_output, reason or "")
 
@@ -368,7 +368,7 @@ def run_cases(store, suite, cases, run_id, judge_api_key, allow_private):
                 run_id, case["id"], case["name"], "passed" if passed else "failed",
                 actual_output=actual_output, reason=reason, diagnosis=diagnosis,
                 latency_ms=latency_ms, pii_detected=pii["detected"],
-                pii_types=", ".join(pii["types"]) or None,
+                pii_types=", ".join(pii["types"]) or None, pii_allowed=pii["allowed"],
                 input_tokens=cost["input_tokens"], output_tokens=cost["output_tokens"],
                 estimated_cost_usd=cost["estimated_cost_usd"],
                 trajectory_passed=traj_passed, trajectory_failures=traj_failures,
@@ -451,23 +451,56 @@ def root():
     }
 
 # ── Suites ────────────────────────────────────────────────────────────────────
+MAX_ALLOWED_PII = 50
+AllowedPii = Annotated[List[Annotated[str, StringConstraints(max_length=254)]], Field(max_length=MAX_ALLOWED_PII)]
+
+
+def clean_allowed_pii(values):
+    """Trim, drop duplicates, and refuse (400) anything that is not one email, phone or public IP."""
+    cleaned = []
+    for value in values:
+        try:
+            allowlist_kind(value)
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=f"allowed_pii rejected: {err}") from None
+        if value.strip() not in cleaned:
+            cleaned.append(value.strip())
+    return cleaned
+
+
 class SuiteCreate(BaseModel):
     name: str
     description: Optional[str] = None
     agent_endpoint: str
     webhook_url: Optional[str] = None
+    allowed_pii: AllowedPii = []
 
 @app.post("/suites")
 def create_suite(body: SuiteCreate):
     check_target(body.agent_endpoint, "agent_endpoint")
     if body.webhook_url:
         check_target(body.webhook_url, "webhook_url")
+    allowed_pii = clean_allowed_pii(body.allowed_pii)
     return get_store().create_suite(
         body.name,
         body.agent_endpoint,
         description=body.description,
         webhook_url=body.webhook_url,
+        allowed_pii=allowed_pii,
     )
+
+
+class AllowedPiiSet(BaseModel):
+    allowed_pii: AllowedPii
+
+@app.put("/suites/{suite_id}/allowed-pii")
+def set_allowed_pii(suite_id: str, body: AllowedPiiSet):
+    """Emails, phones and public IPs this agent may return. Keys, SSNs and card numbers always fail."""
+    allowed_pii = clean_allowed_pii(body.allowed_pii)
+    suite_id = suite_id.lower()
+    if not get_store().set_allowed_pii(suite_id, allowed_pii):
+        raise HTTPException(status_code=404, detail="Suite not found")
+    return {"suite_id": suite_id, "allowed_pii": allowed_pii}
 
 @app.get("/suites")
 def list_suites():

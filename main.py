@@ -8,6 +8,7 @@ import httpx
 import csv
 import io
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Annotated, Any, List, Literal, Optional
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -91,33 +92,37 @@ def check_path_ids(request: Request):
     for name, value in request.path_params.items():
         if name.endswith("_id") and not (isinstance(value, str) and UUID_RE.fullmatch(value)):
             raise HTTPException(status_code=422, detail=f"{name} must be a UUID.")
+# ── Scheduler ─────────────────────────────────────────────────────────────────
+scheduler = AsyncIOScheduler()
+
+
+@asynccontextmanager
+async def lifespan(app):
+    # A plain function: APScheduler runs it on a worker thread. A laptop that slept still
+    # catches up once (coalesce) instead of skipping the check (misfire_grace_time=None).
+    scheduler.add_job(
+        run_scheduled_suites, "interval", minutes=30, id="run_scheduled_suites",
+        replace_existing=True, coalesce=True, misfire_grace_time=None,
+    )
+    scheduler.start()
+    try:
+        yield
+    finally:
+        scheduler.shutdown()
+
+
 app = FastAPI(
     title="TestThread",
     description="pytest for AI agents.",
     version="0.12.0",
     dependencies=[Depends(require_api_key), Depends(check_path_ids)],
+    lifespan=lifespan,
 )
 
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 app.add_middleware(CORSMiddleware, **cors_options(os.environ))
-
-# ── Scheduler ─────────────────────────────────────────────────────────────────
-scheduler = AsyncIOScheduler()
-
-@app.on_event("startup")
-async def startup():
-    # A plain function: APScheduler runs it on a worker thread. A laptop that slept still
-    # catches up once (coalesce) instead of skipping the check (misfire_grace_time=None).
-    scheduler.add_job(
-        run_scheduled_suites, "interval", minutes=30, coalesce=True, misfire_grace_time=None
-    )
-    scheduler.start()
-
-@app.on_event("shutdown")
-async def shutdown():
-    scheduler.shutdown()
 
 # ── Cost estimation ───────────────────────────────────────────────────────────
 def estimate_cost(input_text: str, output_text: str, model: str = "gemini"):

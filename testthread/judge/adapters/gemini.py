@@ -1,8 +1,8 @@
 import httpx
 
-from judge.errors import JudgeNetworkError, JudgeResponseError, error_for_status
-from judge.detail import extract_detail
-from judge.headers import parse_retry_after
+from testthread.judge.errors import JudgeNetworkError, JudgeResponseError, error_for_status
+from testthread.judge.detail import extract_detail
+from testthread.judge.headers import parse_retry_after
 
 BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 

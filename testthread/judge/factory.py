@@ -1,9 +1,9 @@
 import math
 
-from judge.adapters.anthropic import AnthropicAdapter
-from judge.adapters.gemini import GeminiAdapter
-from judge.adapters.openai_compat import OpenAICompatAdapter
-from judge.errors import JudgeConfigError
+from testthread.judge.adapters.anthropic import AnthropicAdapter
+from testthread.judge.adapters.gemini import GeminiAdapter
+from testthread.judge.adapters.openai_compat import OpenAICompatAdapter
+from testthread.judge.errors import JudgeConfigError
 
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash"
 PROVIDERS = ("gemini", "openai", "anthropic")

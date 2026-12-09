@@ -3,8 +3,8 @@ import json
 import httpx
 import pytest
 
-from judge.adapters.anthropic import AnthropicAdapter
-from judge.errors import (
+from testthread.judge.adapters.anthropic import AnthropicAdapter
+from testthread.judge.errors import (
     JudgeAuthError,
     JudgeModelNotFoundError,
     JudgeNetworkError,

@@ -1,6 +1,6 @@
 import pytest
 
-from store import NotFound, Store
+from testthread.store import NotFound, Store
 
 UNKNOWN = "3f2b8c1e-5d7a-4b9e-8a61-0c9d2e4f7a10"
 

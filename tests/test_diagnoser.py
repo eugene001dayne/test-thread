@@ -1,8 +1,8 @@
 import pytest
 
-from judge.core import JudgeResult
-from judge.diagnosis import Diagnoser
-from judge.errors import JudgeConfigError, error_for_status
+from testthread.judge.core import JudgeResult
+from testthread.judge.diagnosis import Diagnoser
+from testthread.judge.errors import JudgeConfigError, error_for_status
 
 CASE = {"input": "what is 2+2", "expected_output": "4"}
 

@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-import main
+from testthread import server as main
 
 
 def test_the_scheduler_runs_while_the_app_runs_and_stops_after():

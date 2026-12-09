@@ -3,8 +3,8 @@ import os
 import pytest
 import uvicorn
 
-import cli
-import main
+from testthread import cli
+from testthread import server as main
 
 GOOD_KEY = "k" * 16
 

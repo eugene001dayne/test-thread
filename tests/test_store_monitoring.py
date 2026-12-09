@@ -2,7 +2,7 @@ import sqlite3
 
 import pytest
 
-from store import MIGRATIONS, NotFound, Store
+from testthread.store import MIGRATIONS, NotFound, Store
 
 UNKNOWN = "3f2b8c1e-5d7a-4b9e-8a61-0c9d2e4f7a10"
 

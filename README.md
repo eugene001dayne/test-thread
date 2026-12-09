@@ -297,7 +297,7 @@ pip install -r requirements.txt
 # Copy the example settings, then fill in your own values (judge model, API key)
 cp .env.example .env
 
-python -m uvicorn main:app --reload
+python -m testthread serve
 ```
 
 ---

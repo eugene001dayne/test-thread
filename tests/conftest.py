@@ -26,7 +26,7 @@ def isolated_settings(monkeypatch):
 @pytest.fixture(autouse=True)
 def isolated_store(monkeypatch, tmp_path):
     """Every test gets its own empty database file, never a real one."""
-    import main
+    from testthread import server as main
 
     monkeypatch.setenv("TESTTHREAD_DB", str(tmp_path / "testthread.db"))
     monkeypatch.setattr(main, "_store", None, raising=False)

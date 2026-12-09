@@ -1,6 +1,6 @@
 import httpx
 
-from outbound import safe_post
+from testthread.outbound import safe_post
 
 
 def test_extra_headers_reach_the_agent():

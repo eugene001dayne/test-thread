@@ -1,10 +1,10 @@
 import pytest
 
-from judge.adapters.anthropic import AnthropicAdapter
-from judge.adapters.gemini import GeminiAdapter
-from judge.adapters.openai_compat import OpenAICompatAdapter
-from judge.errors import JudgeConfigError, JudgeError
-from judge.factory import build_adapter
+from testthread.judge.adapters.anthropic import AnthropicAdapter
+from testthread.judge.adapters.gemini import GeminiAdapter
+from testthread.judge.adapters.openai_compat import OpenAICompatAdapter
+from testthread.judge.errors import JudgeConfigError, JudgeError
+from testthread.judge.factory import build_adapter
 
 
 def test_gemini_from_judge_settings():

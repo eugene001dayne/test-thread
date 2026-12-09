@@ -1,10 +1,10 @@
 import httpx
 import pytest
 
-from judge.adapters.anthropic import AnthropicAdapter
-from judge.adapters.gemini import GeminiAdapter
-from judge.adapters.openai_compat import OpenAICompatAdapter
-from judge.errors import JudgeError
+from testthread.judge.adapters.anthropic import AnthropicAdapter
+from testthread.judge.adapters.gemini import GeminiAdapter
+from testthread.judge.adapters.openai_compat import OpenAICompatAdapter
+from testthread.judge.errors import JudgeError
 
 KEY = "secret-key-123"
 ADAPTERS = [GeminiAdapter, OpenAICompatAdapter, AnthropicAdapter]

@@ -1,6 +1,6 @@
 import pytest
 
-from judge.headers import parse_retry_after
+from testthread.judge.headers import parse_retry_after
 
 
 @pytest.mark.parametrize(

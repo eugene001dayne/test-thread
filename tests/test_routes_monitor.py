@@ -1,8 +1,8 @@
 import pytest
 from fastapi.testclient import TestClient
 
-import main
-from judge.errors import error_for_status
+from testthread import server as main
+from testthread.judge.errors import error_for_status
 
 client = TestClient(main.app)
 

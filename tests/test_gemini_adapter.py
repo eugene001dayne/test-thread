@@ -1,8 +1,8 @@
 import httpx
 import pytest
 
-from judge.adapters.gemini import GeminiAdapter
-from judge.errors import (
+from testthread.judge.adapters.gemini import GeminiAdapter
+from testthread.judge.errors import (
     JudgeModelNotFoundError,
     JudgeNetworkError,
     JudgeRateLimitError,

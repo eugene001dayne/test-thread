@@ -1,7 +1,7 @@
 import pytest
 
-from judge.errors import JudgeConfigError
-from judge.factory import build_adapter
+from testthread.judge.errors import JudgeConfigError
+from testthread.judge.factory import build_adapter
 
 PROVIDERS = ["gemini", "openai", "anthropic"]
 

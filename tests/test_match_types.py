@@ -1,4 +1,4 @@
-import main
+from testthread import server as main
 
 
 def test_invalid_regex_fails_the_case_with_a_clear_reason_instead_of_crashing():

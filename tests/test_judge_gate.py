@@ -1,9 +1,9 @@
 import pytest
 
-import main
-from judge.core import JudgeResult
-from judge.errors import JudgeConfigError, JudgeServerError, error_for_status
-from judge.gate import JudgeGate
+from testthread import server as main
+from testthread.judge.core import JudgeResult
+from testthread.judge.errors import JudgeConfigError, JudgeServerError, error_for_status
+from testthread.judge.gate import JudgeGate
 
 
 def result(text="ok"):

@@ -1,6 +1,6 @@
 import pytest
 
-from judge.errors import (
+from testthread.judge.errors import (
     JudgeError,
     JudgeAuthError,
     JudgeModelNotFoundError,

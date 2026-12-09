@@ -1,6 +1,6 @@
 from fastapi.middleware.cors import CORSMiddleware
 
-import main
+from testthread import server as main
 
 
 def cors_kwargs():

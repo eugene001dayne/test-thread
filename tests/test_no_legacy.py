@@ -1,9 +1,9 @@
 import os
 from pathlib import Path
 
-import main
+from testthread import server as main
 
-ROOT = Path(main.__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "tests", "__pycache__", ".pytest_cache"}
 TEXT_SUFFIXES = {".py", ".md", ".yaml", ".yml", ".txt", ".toml", ".json", ".js", ".ts", ".example"}
 

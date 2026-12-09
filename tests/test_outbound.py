@@ -1,8 +1,8 @@
 import httpx
 import pytest
 
-from netguard import UnsafeTargetError
-from outbound import private_targets_allowed, safe_post
+from testthread.netguard import UnsafeTargetError
+from testthread.outbound import private_targets_allowed, safe_post
 
 
 def recording_transport(responses):

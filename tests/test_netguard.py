@@ -2,7 +2,7 @@ import socket
 
 import pytest
 
-from netguard import UnsafeTargetError, check_url
+from testthread.netguard import UnsafeTargetError, check_url
 
 PUBLIC = "8.8.8.8"
 

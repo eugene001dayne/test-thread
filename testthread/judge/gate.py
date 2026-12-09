@@ -1,4 +1,4 @@
-from judge.errors import JudgeError
+from testthread.judge.errors import JudgeError
 
 
 class JudgeGate:

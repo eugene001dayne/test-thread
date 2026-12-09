@@ -4,7 +4,7 @@ from datetime import datetime
 
 import pytest
 
-from store import NotFound, Store
+from testthread.store import NotFound, Store
 
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 

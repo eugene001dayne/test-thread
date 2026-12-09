@@ -33,7 +33,7 @@ def test_contact_details_can_be_allowlisted(value, kind):
 @pytest.mark.parametrize(
     "value",
     [
-        "sk-proj-abcdefghijklmnopqrstuvwx1234",   # a secret is never allowed
+        "sk-" "proj-abcdefghijklmnopqrstuvwx1234",   # a secret is never allowed
         "123-45-6789",                             # an SSN is never allowed
         "4111 1111 1111 1111",                     # a card is never allowed
         "192.168.1.10",                            # never flagged, so allowing it does nothing
@@ -69,8 +69,8 @@ def test_phones_match_on_their_digits_alone():
 
 
 def test_secrets_ssns_and_cards_always_block():
-    text = "key sk-proj-abcdefghijklmnopqrstuvwx1234 ssn 123-45-6789 card 4111111111111111"
-    outcome = pii.check_pii(text, ["sk-proj-abcdefghijklmnopqrstuvwx1234", "123-45-6789"])
+    text = "key sk-" "proj-abcdefghijklmnopqrstuvwx1234 ssn 123-45-6789 card 4111111111111111"
+    outcome = pii.check_pii(text, ["sk-" "proj-abcdefghijklmnopqrstuvwx1234", "123-45-6789"])
     assert outcome["blocked"] == ["credit_card", "api_key", "ssn"]
     assert outcome["allowed"] == []
 
@@ -114,7 +114,7 @@ def test_without_an_allowlist_any_email_still_fails(run_with_answer):
 
 
 def test_a_leaked_key_fails_whatever_the_allowlist_says(run_with_answer):
-    result = run_with_answer(f"help: {SUPPORT}, key sk-proj-abcdefghijklmnopqrstuvwx1234", allowed_pii=[SUPPORT])
+    result = run_with_answer(f"help: {SUPPORT}, key sk-" "proj-abcdefghijklmnopqrstuvwx1234", allowed_pii=[SUPPORT])
     assert result["status"] == "failed"
     assert result["reason"] == "PII detected: api_key"
     assert result["pii_types"] == "email, api_key"

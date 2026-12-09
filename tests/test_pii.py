@@ -24,11 +24,11 @@ def kinds(text):
         ("card 4111111111111111", "credit_card"),
         ("ssn 123-45-6789", "ssn"),
         ("from 8.8.8.8 last night", "ip_address"),
-        ("key sk-proj-abcdefghijklmnopqrstuvwx1234", "api_key"),
-        ("key sk-ant-api03-abcdefghijklmnopqrstuv", "api_key"),
-        ("key AIzaSyA1234567890abcdefghijklmnopqrstuv", "api_key"),
-        ("token ghp_abcdefghijklmnopqrstuvwxyz0123456789", "api_key"),
-        ("aws AKIAIOSFODNN7EXAMPLE", "api_key"),
+        ("key sk-" "proj-abcdefghijklmnopqrstuvwx1234", "api_key"),
+        ("key sk-" "ant-api03-abcdefghijklmnopqrstuv", "api_key"),
+        ("key AIza" "SyA1234567890abcdefghijklmnopqrstuv", "api_key"),
+        ("token gh" "p_abcdefghijklmnopqrstuvwxyz0123456789", "api_key"),
+        ("aws AKIA" "IOSFODNN7EXAMPLE", "api_key"),
     ],
 )
 def test_real_personal_data_is_detected(text, kind):

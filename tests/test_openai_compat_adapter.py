@@ -3,8 +3,8 @@ import json
 import httpx
 import pytest
 
-from judge.adapters.openai_compat import OpenAICompatAdapter
-from judge.errors import (
+from testthread.judge.adapters.openai_compat import OpenAICompatAdapter
+from testthread.judge.errors import (
     JudgeAuthError,
     JudgeModelNotFoundError,
     JudgeNetworkError,

@@ -3,7 +3,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.testclient import TestClient
 
-from cors_config import cors_options, parse_cors_origins
+from testthread.cors_config import cors_options, parse_cors_origins
 
 
 @pytest.mark.parametrize("raw", [None, "", "   ", ",,", " , "])

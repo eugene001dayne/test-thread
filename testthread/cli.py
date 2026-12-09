@@ -1,7 +1,7 @@
 """TestThread on the command line.
 
-Today:            python cli.py serve
-After packaging:  testthread serve
+Run it:  python -m testthread serve
+Soon:    testthread serve
 """
 import argparse
 import os
@@ -57,7 +57,7 @@ def startup_report(env, host, port, min_key_length):
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
-    import main as server  # loads .env, so the report below sees the same settings the server will
+    from testthread import server  # loads .env, so the report below sees the same settings the server will
 
     for line in startup_report(os.environ, args.host, args.port, server.MIN_API_KEY_LENGTH):
         print(line)

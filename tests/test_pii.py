@@ -1,8 +1,8 @@
 import httpx
 import pytest
 
-import main
-from pii import detect_pii
+from testthread import server as main
+from testthread.pii import detect_pii
 
 
 def kinds(text):

@@ -2,7 +2,7 @@ import socket
 
 import httpx
 
-from netguard import check_url
+from testthread.netguard import check_url
 
 _TRUE_WORDS = {"1", "true", "yes", "on"}
 

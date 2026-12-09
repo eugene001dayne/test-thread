@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from fastapi import HTTPException
 
-import main
+from testthread import server as main
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=timezone.utc)
 

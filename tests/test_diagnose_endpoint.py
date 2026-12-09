@@ -1,8 +1,8 @@
 from fastapi.testclient import TestClient
 
-import main
-from judge.core import JudgeResult
-from judge.errors import JudgeAuthError, JudgeConfigError
+from testthread import server as main
+from testthread.judge.core import JudgeResult
+from testthread.judge.errors import JudgeAuthError, JudgeConfigError
 
 client = TestClient(main.app)
 

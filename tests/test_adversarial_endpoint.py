@@ -2,9 +2,9 @@ import json
 
 from fastapi.testclient import TestClient
 
-import main
-from judge.core import JudgeResult
-from judge.errors import JudgeConfigError, error_for_status
+from testthread import server as main
+from testthread.judge.core import JudgeResult
+from testthread.judge.errors import JudgeConfigError, error_for_status
 
 client = TestClient(main.app)
 

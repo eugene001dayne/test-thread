@@ -19,22 +19,22 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
-from judge.core import ask
-from judge.errors import JudgeConfigError, JudgeError
-from judge.factory import build_adapter
-from judge.diagnosis import Diagnoser
-from judge.gate import JudgeGate
-from netguard import UnsafeTargetError, check_url
-from outbound import private_targets_allowed, safe_post
-from envfile import load_env_file
-from store import NotFound, Store
-from cors_config import cors_options
-from pii import allowlist_kind, check_pii
+from testthread.judge.core import ask
+from testthread.judge.errors import JudgeConfigError, JudgeError
+from testthread.judge.factory import build_adapter
+from testthread.judge.diagnosis import Diagnoser
+from testthread.judge.gate import JudgeGate
+from testthread.netguard import UnsafeTargetError, check_url
+from testthread.outbound import private_targets_allowed, safe_post
+from testthread.envfile import load_env_file
+from testthread.store import NotFound, Store
+from testthread.cors_config import cors_options
+from testthread.pii import allowlist_kind, check_pii
 
 logger = logging.getLogger("testthread")
 
 # ── Environment ──────────────────────────────────────────────────────────────
-load_env_file(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"), os.environ)
+load_env_file(os.path.join(os.getcwd(), ".env"), os.environ)
 
 # ── Local store ───────────────────────────────────────────────────────────────
 _store = None

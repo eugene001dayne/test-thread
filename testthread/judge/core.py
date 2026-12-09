@@ -2,7 +2,7 @@ import random
 import time
 from dataclasses import dataclass
 
-from judge.errors import JudgeError
+from testthread.judge.errors import JudgeError
 
 BASE_DELAY = 0.5
 MAX_DELAY = 30.0

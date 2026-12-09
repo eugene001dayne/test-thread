@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from judge.detail import extract_detail
-from judge.errors import error_for_status
+from testthread.judge.detail import extract_detail
+from testthread.judge.errors import error_for_status
 
 
 def body(obj):

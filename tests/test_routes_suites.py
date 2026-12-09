@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-import main
+from testthread import server as main
 
 client = TestClient(main.app)
 BODY = {"name": "demo", "agent_endpoint": "http://8.8.8.8/chat"}

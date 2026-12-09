@@ -1,7 +1,7 @@
 import pytest
 
-from judge.core import ask
-from judge.errors import JudgeRateLimitError, JudgeServerError, error_for_status
+from testthread.judge.core import ask
+from testthread.judge.errors import JudgeRateLimitError, JudgeServerError, error_for_status
 
 
 class FakeClock:

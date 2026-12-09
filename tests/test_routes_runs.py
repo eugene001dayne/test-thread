@@ -1,7 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-import main
+from testthread import server as main
 
 client = TestClient(main.app)
 

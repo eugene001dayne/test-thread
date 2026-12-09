@@ -1,4 +1,4 @@
-from judge.errors import JudgeConfigError, JudgeError
+from testthread.judge.errors import JudgeConfigError, JudgeError
 
 
 class Diagnoser:

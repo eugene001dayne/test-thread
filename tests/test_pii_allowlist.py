@@ -4,8 +4,8 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-import main
-import pii
+from testthread import server as main
+from testthread import pii
 
 client = TestClient(main.app)
 
@@ -176,6 +176,6 @@ def test_an_allowlist_has_a_size_limit():
 # ---- the docs tell the truth
 
 def test_the_readme_describes_the_policy():
-    readme = (Path(main.__file__).parent / "README.md").read_text(encoding="utf-8")
+    readme = (Path(__file__).resolve().parent.parent / "README.md").read_text(encoding="utf-8")
     assert "allowed_pii" in readme
     assert "auto-fails if agent leaks emails" not in readme

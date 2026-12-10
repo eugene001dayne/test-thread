@@ -42,7 +42,8 @@ Define what your agent should do. TestThread runs it, checks the output, and tel
 ## Quick start
 
 ```bash
-pip install testthread
+pip install testthread            # the Python client
+pip install "testthread[server]"   # also the server, to run your own
 ```
 
 ```python
@@ -290,14 +291,21 @@ Full interactive docs: **[test-thread-cass.onrender.com/docs](https://test-threa
 ## Self-host
 
 ```bash
+pip install "testthread[server]"
+
+# In the folder where you want your data to live, create a .env file with your settings
+# (judge model, API key). The example in the repo shows every setting: .env.example
+
+testthread serve
+```
+
+To work on TestThread itself:
+
+```bash
 git clone https://github.com/eugene001dayne/test-thread.git
 cd test-thread
-pip install -r requirements.txt
-
-# Copy the example settings, then fill in your own values (judge model, API key)
-cp .env.example .env
-
-python -m testthread serve
+pip install -r requirements-dev.txt
+python -m pytest
 ```
 
 ---

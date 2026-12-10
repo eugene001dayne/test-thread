@@ -1,0 +1,111 @@
+"""Build the package and try it the way a new user would: in a clean environment, from the built wheel.
+
+    python -m pip install build
+    python scripts/smoke_installed.py
+
+Checks that the plain install is just the client, that the [server] extra brings the server,
+and that `testthread serve` really starts and answers.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import venv
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PORT = 8765
+
+
+def say(message):
+    print(f"==> {message}", flush=True)
+
+
+def run(*args, **kwargs):
+    return subprocess.run([str(a) for a in args], check=True, **kwargs)
+
+
+def tool(env_dir, name):
+    folder = "Scripts" if os.name == "nt" else "bin"
+    return Path(env_dir) / folder / (name + (".exe" if os.name == "nt" else ""))
+
+
+def importable(python, module):
+    return subprocess.run([str(python), "-c", f"import {module}"], capture_output=True).returncode == 0
+
+
+def wait_for_server(process, url, seconds=60):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise SystemExit("the server stopped before it answered")
+        try:
+            with urllib.request.urlopen(url, timeout=2) as response:
+                return json.load(response)
+        except (urllib.error.URLError, OSError):
+            time.sleep(0.5)
+    raise SystemExit("the server did not answer in time")
+
+
+def main():
+    with tempfile.TemporaryDirectory() as work:
+        work = Path(work)
+        dist = work / "dist"
+
+        say("building the wheel")
+        run(sys.executable, "-m", "build", "--wheel", "--outdir", dist, ROOT)
+        (wheel,) = dist.glob("testthread-*.whl")
+
+        say("creating a clean environment")
+        env_dir = work / "env"
+        venv.EnvBuilder(with_pip=True).create(env_dir)
+        python = tool(env_dir, "python")
+
+        say("installing the client only")
+        run(python, "-m", "pip", "install", "--quiet", wheel)
+        assert importable(python, "testthread"), "the client does not import"
+        assert not importable(python, "fastapi"), "the plain install pulled in the server's packages"
+        plain = subprocess.run([str(tool(env_dir, "testthread")), "serve"], capture_output=True, text=True)
+        assert plain.returncode == 1 and 'pip install "testthread[server]"' in plain.stderr, plain.stderr
+
+        say("installing the server extra")
+        run(python, "-m", "pip", "install", "--quiet", f"{wheel}[server]")
+        assert importable(python, "fastapi")
+        run(tool(env_dir, "testthread"), "--help", stdout=subprocess.DEVNULL)
+
+        say("starting `testthread serve` from an empty folder")
+        folder = work / "data"
+        folder.mkdir()
+        (folder / ".env").write_text("TESTTHREAD_AUTH_DISABLED=true\n", encoding="utf-8")
+        environment = {k: v for k, v in os.environ.items() if not k.startswith(("TESTTHREAD_", "JUDGE_"))}
+        process = subprocess.Popen(
+            [str(tool(env_dir, "testthread")), "serve", "--port", str(PORT)],
+            cwd=folder, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        try:
+            answer = wait_for_server(process, f"http://127.0.0.1:{PORT}/")
+            assert answer["status"] == "running", answer
+            request = urllib.request.Request(
+                f"http://127.0.0.1:{PORT}/suites",
+                data=json.dumps({"name": "smoke", "agent_endpoint": "http://8.8.8.8/chat"}).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(request, timeout=10) as response:
+                assert json.load(response)["name"] == "smoke"
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                process.kill()
+        assert (folder / "testthread.db").exists(), "the database was not created in the folder it ran in"
+
+    say("all good: the built package installs and runs on its own")
+
+
+if __name__ == "__main__":
+    main()

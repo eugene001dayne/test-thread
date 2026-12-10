@@ -7,8 +7,6 @@ import argparse
 import os
 import sys
 
-import uvicorn
-
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 TRUTHY = {"1", "true", "yes", "on"}
 
@@ -57,7 +55,16 @@ def startup_report(env, host, port, min_key_length):
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
-    from testthread import server  # loads .env, so the report below sees the same settings the server will
+    try:
+        import uvicorn
+        from testthread import server  # loads .env, so the report below sees the same settings the server will
+    except ModuleNotFoundError as err:
+        print(
+            f"The server needs extra packages ({err.name} is missing). Install them with:\n"
+            '  pip install "testthread[server]"',
+            file=sys.stderr,
+        )
+        sys.exit(1)
 
     for line in startup_report(os.environ, args.host, args.port, server.MIN_API_KEY_LENGTH):
         print(line)

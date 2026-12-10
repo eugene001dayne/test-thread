@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "testthread"
+version = "0.12.0"
+description = "pytest for AI agents. Test, monitor, and catch behavioral drift."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Eugene Dayne Mawuli", email = "bitelance.team@gmail.com" }]
+requires-python = ">=3.10"
+dependencies = ["httpx"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+]
+
+[project.optional-dependencies]
+# Only needed to run the TestThread server yourself: pip install "testthread[server]"
+server = [
+    "fastapi",
+    "uvicorn",
+    "pydantic",
+    "apscheduler>=3.10,<4",
+    "slowapi",
+]
+
+[project.scripts]
+testthread = "testthread.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/eugene001dayne/test-thread"
+
+[tool.setuptools.packages.find]
+include = ["testthread*"]

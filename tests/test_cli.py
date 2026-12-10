@@ -1,4 +1,5 @@
 import os
+import sys
 
 import pytest
 import uvicorn
@@ -108,3 +109,15 @@ def test_it_warns_when_private_targets_are_allowed(started, secured, capsys, mon
 def test_it_warns_when_other_machines_can_reach_it(started, secured, capsys):
     cli.main(["serve", "--host", "0.0.0.0"])
     assert "WARNING: other machines on your network can reach this server" in capsys.readouterr().out
+
+
+# ---- running without the server's extra packages
+
+def test_a_missing_server_package_says_how_to_install_it(started, monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "uvicorn", None)  # makes "import uvicorn" fail
+    with pytest.raises(SystemExit) as info:
+        cli.main(["serve"])
+    assert info.value.code == 1
+    err = capsys.readouterr().err
+    assert "uvicorn" in err
+    assert 'pip install "testthread[server]"' in err

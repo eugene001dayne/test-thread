@@ -13,6 +13,8 @@ def project_files():
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.endswith(".egg-info")]
         for name in files:
             path = Path(folder) / name
+            if name == "CHANGELOG.md":
+                continue  # the changelog is history: it may say what was removed
             if path.suffix in TEXT_SUFFIXES or name == "Procfile":
                 yield path
 

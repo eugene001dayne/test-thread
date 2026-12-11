@@ -1,6 +1,7 @@
 name: Publish to npm
 
 # Runs when you publish a GitHub Release, or by hand from the Actions tab. See RELEASING.md.
+# The release is only STAGED here: you approve it on npmjs.com (with 2FA) before it goes live.
 on:
   release:
     types: [published]
@@ -37,6 +38,8 @@ jobs:
         with:
           node-version: "24"
           registry-url: https://registry.npmjs.org
-      - name: Publish with provenance
+      - name: Use the newest npm
+        run: npm install -g npm@latest   # staged publishing needs npm 11.15 or newer
+      - name: Stage the release for approval
         working-directory: testthread-js
-        run: npm publish --provenance --access public
+        run: npm stage publish --provenance --access public

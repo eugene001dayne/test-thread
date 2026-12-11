@@ -1,0 +1,42 @@
+name: Publish to npm
+
+# Runs when you publish a GitHub Release, or by hand from the Actions tab. See RELEASING.md.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - name: The release tag must match the package version
+        if: github.event_name == 'release'
+        run: test "v$(node -p "require('./testthread-js/package.json').version")" = "${{ github.event.release.tag_name }}"
+      - name: Test the client
+        working-directory: testthread-js
+        run: npm test
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write   # lets npm trust this workflow, so no token is stored anywhere
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+      - name: Publish with provenance
+        working-directory: testthread-js
+        run: npm publish --provenance --access public

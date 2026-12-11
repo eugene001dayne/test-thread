@@ -47,3 +47,20 @@ jobs:
         run: pip install build
       - name: Install and run the built package
         run: python scripts/smoke_installed.py
+
+  js:
+    # The npm client: its own tests, with no packages to install.
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: ["20", "22", "24"]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Test the client
+        working-directory: testthread-js
+        run: npm test

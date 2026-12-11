@@ -1,3 +1,4 @@
+import json
 import re
 import subprocess
 import sys
@@ -70,3 +71,26 @@ def test_any_other_tag_is_refused_with_both_versions_named(tag):
     result = run_tag_check(tag)
     assert result.returncode == 1
     assert testthread.__version__ in result.stderr
+
+
+# ---- the npm client moves in step with the Python package
+
+def test_the_npm_client_has_the_same_version():
+    manifest = json.loads(read("testthread-js", "package.json"))
+    assert manifest["version"] == testthread.__version__
+
+
+def test_the_npm_workflow_publishes_without_a_stored_token():
+    text = read(".github", "workflows", "publish-npm.yml")
+    assert "release:" in text and "workflow_dispatch:" in text
+    assert "id-token: write" in text            # npm trusted publishing
+    assert "npm publish --provenance" in text
+    assert "environment: npm" in text
+    for secret in ("NPM_TOKEN", "NODE_AUTH_TOKEN", "secrets."):
+        assert secret not in text
+
+
+def test_the_npm_client_is_tested_in_ci():
+    text = read(".github", "workflows", "ci.yml")
+    assert "working-directory: testthread-js" in text
+    assert "npm test" in text

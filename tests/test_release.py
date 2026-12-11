@@ -84,7 +84,8 @@ def test_the_npm_workflow_publishes_without_a_stored_token():
     text = read(".github", "workflows", "publish-npm.yml")
     assert "release:" in text and "workflow_dispatch:" in text
     assert "id-token: write" in text            # npm trusted publishing
-    assert "npm publish --provenance" in text
+    assert "npm stage publish" in text          # npm's trusted publishers default to stage-only
+    assert "run: npm publish" not in text       # direct publishing is not allowed for them
     assert "environment: npm" in text
     for secret in ("NPM_TOKEN", "NODE_AUTH_TOKEN", "secrets."):
         assert secret not in text

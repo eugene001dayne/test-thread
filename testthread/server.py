@@ -28,6 +28,7 @@ from testthread.netguard import UnsafeTargetError, check_url
 from testthread.outbound import private_targets_allowed, safe_post
 from testthread.envfile import load_env_file
 from testthread.store import NotFound, Store
+from testthread import __version__
 from testthread.cors_config import cors_options
 from testthread.pii import allowlist_kind, check_pii
 
@@ -114,7 +115,7 @@ async def lifespan(app):
 app = FastAPI(
     title="TestThread",
     description="pytest for AI agents.",
-    version="0.12.0",
+    version=__version__,
     dependencies=[Depends(require_api_key), Depends(check_path_ids)],
     lifespan=lifespan,
 )
@@ -450,7 +451,7 @@ def execute_run(suite_id, judge_api_key=None):
 def root():
     return {
         "tool": "TestThread",
-        "version": "0.12.0",
+        "version": __version__,
         "status": "running",
         "description": "pytest for AI agents.",
     }

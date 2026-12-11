@@ -8,6 +8,7 @@ that `testthread serve` really starts and answers, and that the Python client ca
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -94,6 +95,8 @@ def main():
         say("building the wheel")
         run(sys.executable, "-m", "build", "--wheel", "--outdir", dist, ROOT, stdout=subprocess.DEVNULL)
         (wheel,) = dist.glob("testthread-*.whl")
+        version = re.search(r'^__version__ = "([^"]+)"', (ROOT / "testthread" / "__init__.py").read_text(encoding="utf-8"), re.MULTILINE).group(1)
+        assert wheel.name.startswith(f"testthread-{version}-"), f"built {wheel.name}, expected version {version}"
 
         say("creating a clean environment")
         env_dir = work / "env"

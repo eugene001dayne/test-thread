@@ -1,0 +1,35 @@
+# Changelog
+
+## [0.13.0] - 2026-12-11
+
+TestThread now runs on its own: one install, no outside database, no hosted service needed.
+
+### Changed (read this before upgrading)
+- **The server is in the package.** `pip install "testthread[server]"`, then `testthread serve`.
+  A plain `pip install testthread` is still just the light Python client. Python 3.10 or newer.
+- **Data lives in a local SQLite file** (`testthread.db`, or wherever `TESTTHREAD_DB` points).
+  Supabase is gone, along with `SUPABASE_URL` and `SUPABASE_KEY`.
+- **An API key is required** on every route except `/`. Set `TESTTHREAD_API_KEY` (16+ characters).
+- **Settings come from the `.env` file in the folder you run `testthread serve` in.**
+- **Personal data in answers is judged more carefully.** Version numbers, commit hashes, ids, dates
+  and local addresses are no longer flagged. API keys, SSNs and card numbers always fail a case.
+  Emails, phone numbers and public IP addresses fail too, unless the suite lists that exact value
+  in `allowed_pii`. Results show what was found (`pii_types`) and what was allowed (`pii_allowed`).
+- **The Python client** talks to `http://127.0.0.1:8000` by default (or `TESTTHREAD_URL`), sends
+  `api_key` (or `TESTTHREAD_API_KEY`), and raises `TestThreadError` with the server's explanation.
+
+### Added
+- `testthread serve`, with startup warnings about unsafe settings.
+- Agents receive `X-TestThread-Run-Id` and `X-TestThread-Case-Id` headers, so they can report
+  their steps and trajectory assertions finally work.
+- `PUT /suites/{id}/allowed-pii`, `allowed_pii` on suite creation, and matching client methods.
+- Client methods: `set_assertions`, `submit_trajectory`, `get_trajectories`, `import_csv`.
+
+### Fixed
+- A run that crashes is marked failed instead of staying "running" forever.
+- An agent that errors or times out fails that case; the rest of the run carries on.
+- A judge model that is down is asked once per run, not once per case.
+- Scheduled runs: one broken suite no longer stops the others, and a laptop that slept catches up.
+- Drift detection counts the newest sample, so the fifth bad sample raises the alarm, not the sixth.
+- Scheduling an unknown suite returns 404 instead of pretending to work.
+- Trajectory steps the runner cannot read are refused up front.

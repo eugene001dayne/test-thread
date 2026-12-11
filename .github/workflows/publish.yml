@@ -1,0 +1,45 @@
+name: Publish to PyPI
+
+# Runs when you publish a GitHub Release. See RELEASING.md.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install the build tools
+        run: pip install build twine
+      - name: The release tag must match the package version
+        run: python scripts/check_release_tag.py "${{ github.event.release.tag_name }}"
+      - name: Try the package in a clean environment
+        run: python scripts/smoke_installed.py
+      - name: Build the files to publish
+        run: python -m build
+      - name: Check the package description renders on PyPI
+        run: twine check dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write   # lets PyPI trust this workflow, so no password is stored anywhere
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

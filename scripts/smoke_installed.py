@@ -34,6 +34,21 @@ def tool(env_dir, name):
     return Path(env_dir) / folder / (name + (".exe" if os.name == "nt" else ""))
 
 
+def stop(process):
+    """Stop the server and anything it started. On Windows the `testthread` command is a small launcher
+    that starts Python as a child, so ending only the launcher would leave the server running."""
+    if process.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True)
+    else:
+        process.terminate()
+    try:
+        process.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        process.kill()
+
+
 def importable(python, module):
     return subprocess.run([str(python), "-c", f"import {module}"], capture_output=True).returncode == 0
 
@@ -52,12 +67,12 @@ def wait_for_server(process, url, seconds=60):
 
 
 def main():
-    with tempfile.TemporaryDirectory() as work:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
         work = Path(work)
         dist = work / "dist"
 
         say("building the wheel")
-        run(sys.executable, "-m", "build", "--wheel", "--outdir", dist, ROOT)
+        run(sys.executable, "-m", "build", "--wheel", "--outdir", dist, ROOT, stdout=subprocess.DEVNULL)
         (wheel,) = dist.glob("testthread-*.whl")
 
         say("creating a clean environment")
@@ -66,14 +81,14 @@ def main():
         python = tool(env_dir, "python")
 
         say("installing the client only")
-        run(python, "-m", "pip", "install", "--quiet", wheel)
+        run(python, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", wheel)
         assert importable(python, "testthread"), "the client does not import"
         assert not importable(python, "fastapi"), "the plain install pulled in the server's packages"
         plain = subprocess.run([str(tool(env_dir, "testthread")), "serve"], capture_output=True, text=True)
         assert plain.returncode == 1 and 'pip install "testthread[server]"' in plain.stderr, plain.stderr
 
         say("installing the server extra")
-        run(python, "-m", "pip", "install", "--quiet", f"{wheel}[server]")
+        run(python, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", f"{wheel}[server]")
         assert importable(python, "fastapi")
         run(tool(env_dir, "testthread"), "--help", stdout=subprocess.DEVNULL)
 
@@ -82,26 +97,29 @@ def main():
         folder.mkdir()
         (folder / ".env").write_text("TESTTHREAD_AUTH_DISABLED=true\n", encoding="utf-8")
         environment = {k: v for k, v in os.environ.items() if not k.startswith(("TESTTHREAD_", "JUDGE_"))}
-        process = subprocess.Popen(
-            [str(tool(env_dir, "testthread")), "serve", "--port", str(PORT)],
-            cwd=folder, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-        )
-        try:
-            answer = wait_for_server(process, f"http://127.0.0.1:{PORT}/")
-            assert answer["status"] == "running", answer
-            request = urllib.request.Request(
-                f"http://127.0.0.1:{PORT}/suites",
-                data=json.dumps({"name": "smoke", "agent_endpoint": "http://8.8.8.8/chat"}).encode(),
-                headers={"Content-Type": "application/json"},
+        log_path = work / "server.log"
+        with open(log_path, "w", encoding="utf-8") as log:
+            process = subprocess.Popen(
+                [str(tool(env_dir, "testthread")), "serve", "--port", str(PORT)],
+                cwd=folder, env=environment, stdout=log, stderr=subprocess.STDOUT, text=True,
             )
-            with urllib.request.urlopen(request, timeout=10) as response:
-                assert json.load(response)["name"] == "smoke"
-        finally:
-            process.terminate()
             try:
-                process.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                process.kill()
+                answer = wait_for_server(process, f"http://127.0.0.1:{PORT}/")
+                assert answer["status"] == "running", answer
+                request = urllib.request.Request(
+                    f"http://127.0.0.1:{PORT}/suites",
+                    data=json.dumps({"name": "smoke", "agent_endpoint": "http://8.8.8.8/chat"}).encode(),
+                    headers={"Content-Type": "application/json"},
+                )
+                with urllib.request.urlopen(request, timeout=10) as response:
+                    assert json.load(response)["name"] == "smoke"
+            except BaseException:
+                stop(process)
+                log.flush()
+                print("---- server output ----", log_path.read_text(encoding="utf-8", errors="replace"), sep="\n")
+                raise
+            finally:
+                stop(process)
         assert (folder / "testthread.db").exists(), "the database was not created in the folder it ran in"
 
     say("all good: the built package installs and runs on its own")

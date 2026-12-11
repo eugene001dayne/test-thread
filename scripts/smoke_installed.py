@@ -4,7 +4,7 @@
     python scripts/smoke_installed.py
 
 Checks that the plain install is just the client, that the [server] extra brings the server,
-and that `testthread serve` really starts and answers.
+that `testthread serve` really starts and answers, and that the Python client can talk to it.
 """
 import json
 import os
@@ -19,6 +19,26 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PORT = 8765
+KEY = "smoke-test-key-0123456789"
+
+
+CLIENT_CHECK = f"""
+from testthread import TestThread, TestThreadError
+
+url = "http://127.0.0.1:{PORT}"
+tt = TestThread(url, api_key="{KEY}")
+tt.create_suite("smoke", "http://8.8.8.8/chat", allowed_pii=["support@acme.com"])
+suites = tt.list_suites()
+assert [s["name"] for s in suites] == ["smoke"], suites
+assert suites[0]["allowed_pii"] == ["support@acme.com"], suites
+try:
+    TestThread(url).list_suites()
+except TestThreadError as err:
+    assert err.status_code == 401, err
+else:
+    raise SystemExit("a request without the API key was accepted")
+print("the Python client works against the installed server")
+"""
 
 
 def say(message):
@@ -95,7 +115,7 @@ def main():
         say("starting `testthread serve` from an empty folder")
         folder = work / "data"
         folder.mkdir()
-        (folder / ".env").write_text("TESTTHREAD_AUTH_DISABLED=true\n", encoding="utf-8")
+        (folder / ".env").write_text(f"TESTTHREAD_API_KEY={KEY}\n", encoding="utf-8")
         environment = {k: v for k, v in os.environ.items() if not k.startswith(("TESTTHREAD_", "JUDGE_"))}
         log_path = work / "server.log"
         with open(log_path, "w", encoding="utf-8") as log:
@@ -106,13 +126,7 @@ def main():
             try:
                 answer = wait_for_server(process, f"http://127.0.0.1:{PORT}/")
                 assert answer["status"] == "running", answer
-                request = urllib.request.Request(
-                    f"http://127.0.0.1:{PORT}/suites",
-                    data=json.dumps({"name": "smoke", "agent_endpoint": "http://8.8.8.8/chat"}).encode(),
-                    headers={"Content-Type": "application/json"},
-                )
-                with urllib.request.urlopen(request, timeout=10) as response:
-                    assert json.load(response)["name"] == "smoke"
+                run(python, "-c", CLIENT_CHECK, cwd=folder, env=environment)
             except BaseException:
                 stop(process)
                 log.flush()

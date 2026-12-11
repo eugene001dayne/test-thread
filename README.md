@@ -49,7 +49,9 @@ pip install "testthread[server]"   # also the server, to run your own
 ```python
 from testthread import TestThread
 
-tt = TestThread(gemini_key="your-gemini-key")
+# Talks to http://127.0.0.1:8000 (testthread serve) unless you pass base_url or set TESTTHREAD_URL.
+# api_key is the TESTTHREAD_API_KEY you set on the server; it can also come from the environment.
+tt = TestThread(api_key="your-testthread-api-key", gemini_key="your-gemini-key")
 
 suite = tt.create_suite(
     name="My Agent Tests",

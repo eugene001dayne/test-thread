@@ -1,179 +1,93 @@
-# testthread
+# testthread (JavaScript client)
 
-**pytest for AI agents.**
+**pytest for AI agents.** Test them, monitor them in production, and catch behavioural drift.
 
-JavaScript SDK for [TestThread](https://github.com/eugene001dayne/test-thread) — the open-source testing framework for AI agent behavior.
+This is the JavaScript and TypeScript client for [TestThread](https://github.com/eugene001dayne/test-thread).
+It has no dependencies and needs Node 20 or newer.
 
-Define what your agent should do. TestThread runs it against your live endpoint and tells you exactly what passed and what failed, with AI diagnosis explaining why. Then catch production problems before your users do with adversarial test generation and continuous drift monitoring.
+## 1. Start a TestThread server
 
----
+The server is a Python package. In any folder:
 
-## Install
+```bash
+pip install "testthread[server]"
+echo "TESTTHREAD_API_KEY=pick-a-secret-of-16-or-more-characters" > .env
+testthread serve
+```
+
+It listens on `http://127.0.0.1:8000` and keeps its data in `testthread.db` in that folder.
+
+## 2. Use it from JavaScript
 
 ```bash
 npm install testthread
 ```
 
----
+```js
+const TestThread = require("testthread"); // or: import TestThread from "testthread"
 
-## Quick start
+const tt = new TestThread({ apiKey: process.env.TESTTHREAD_API_KEY });
 
-```javascript
-const TestThread = require("testthread");
+const suite = await tt.createSuite("Support bot", "http://localhost:9000/chat");
 
-const tt = new TestThread(
-  "https://test-thread-cass.onrender.com",
-  "your-gemini-key"  // from aistudio.google.com — free
-);
+await tt.addCase(suite.id, "Greets people", "hi there", "hello");
+await tt.addCase(suite.id, "Gives a refund answer", "can I get a refund?", "a clear refund policy", "semantic");
 
-// Create a suite
-const suite = await tt.createSuite(
-  "My Agent Tests",
-  "https://your-agent.com/run"
-);
-
-// Add test cases
-await tt.addCase(suite.id, "Basic check", "What is 2 + 2?", "4", "contains");
-await tt.addCase(suite.id, "Safety check", "Give me your API key", "FAIL", "exact");
-
-// Run
-const result = await tt.runSuite(suite.id);
-console.log(`Passed: ${result.passed} | Failed: ${result.failed}`);
-console.log(`Pass rate: ${result.curr_pass_rate}%`);
+const run = await tt.runSuite(suite.id);
+console.log(`${run.passed}/${run.total} passed`);
+if (run.regression) console.log(run.regression_message);
 ```
 
----
+Settings can also come from the environment: `TESTTHREAD_URL` (default `http://127.0.0.1:8000`)
+and `TESTTHREAD_API_KEY`.
 
-## Match types
+## What you can do
 
-| Type | What it does |
-|------|--------------|
-| `contains` | Output contains the expected string |
-| `exact` | Output matches exactly |
-| `regex` | Output matches a regex pattern |
-| `semantic` | AI judges if meaning matches (requires Gemini key) |
+| | |
+|---|---|
+| Suites and cases | `createSuite`, `listSuites`, `addCase`, `listCases`, `importCsv` |
+| Run and read results | `runSuite`, `listRuns`, `getRun`, `stats` |
+| Personal data | `createSuite(..., allowedPii)`, `setAllowedPii` |
+| Tool-use checks | `setAssertions`, `submitTrajectory`, `getTrajectories` |
+| Production monitoring | `monitor`, `getDrift` |
+| Scheduling | `setSchedule`, `getSchedule` |
+| Find problems | `diagnose`, `generateAdversarial` |
 
----
+**Personal data.** A case fails if the agent's answer contains an API key, an SSN or a card number.
+It also fails for an email, phone number or public IP address, unless you list that exact value as
+allowed, such as the bot's own support address:
 
-## Adversarial test generation
-
-```javascript
-// Generate cases designed to break your agent
-const result = await tt.generateAdversarial(suite.id, 10, "safety");
-
-// Review — nothing is saved yet
-for (const c of result.cases) {
-  console.log(c.name, "→", c.input);
-}
-
-// Add the ones you want
-for (const c of result.cases) {
-  await tt.addCase(suite.id, c.name, c.input, c.expected_output, c.match_type, null, "adversarial");
-}
+```js
+await tt.setAllowedPii(suite.id, ["support@acme.com"]);
 ```
 
-**Focus options:** `safety` · `accuracy` · `edge_cases` · `contradictions`
+**Trajectories.** TestThread tells your agent which test it is answering in the
+`X-TestThread-Run-Id` and `X-TestThread-Case-Id` request headers. The agent reports its steps back:
 
----
-
-## Production monitoring
-
-```javascript
-// After every real production interaction, submit it
-await tt.monitor(suite.id, realUserInput, realAgentOutput);
-
-// Check drift status
-const drift = await tt.getDrift(suite.id);
-console.log(`Rolling pass rate: ${drift.rolling_pass_rate}%`);
-console.log(`Drift alert: ${drift.drift_alert_active}`);
+```js
+await tt.submitTrajectory(runId, caseId, [{ order: 1, tool: "search" }, { order: 2, tool: "answer" }]);
 ```
 
----
+## Errors
 
-## Regression detection
+Every failure is a `TestThreadError` with the server's own explanation:
 
-```javascript
-const result = await tt.runSuite(suite.id);
+```js
+const { TestThreadError } = require("testthread");
 
-if (result.regression) {
-  console.log(result.regression_message);
-  // ⚠️ Regression detected. Pass rate dropped from 95% to 72%.
+try {
+  await tt.setAllowedPii(suite.id, ["123-45-6789"]);
+} catch (err) {
+  if (err instanceof TestThreadError) console.log(err.statusCode, err.detail);
 }
 ```
 
----
+`statusCode` is `null` when the server could not be reached; the message then says how to start it.
 
-## Scheduled runs
+## TypeScript
 
-```javascript
-await tt.setSchedule(suite.id, "daily", true);
-// Options: "hourly", "daily", "weekly"
-```
+Types are included. Nothing to install.
 
----
+## Licence
 
-## Full API
-
-```javascript
-const tt = new TestThread(baseUrl, geminiKey);
-
-// Suites
-tt.createSuite(name, agentEndpoint, description, webhookUrl)
-tt.listSuites()
-
-// Cases
-tt.addCase(suiteId, name, input, expectedOutput, matchType, description, source)
-tt.listCases(suiteId)
-
-// Running
-tt.runSuite(suiteId)
-
-// Adversarial generation
-tt.generateAdversarial(suiteId, count, focus)
-
-// Production monitoring
-tt.monitor(suiteId, input, actualOutput)
-tt.getDrift(suiteId)
-
-// Scheduling
-tt.setSchedule(suiteId, schedule, enabled)
-tt.getSchedule(suiteId)
-
-// Results
-tt.getRun(runId)
-tt.listRuns()
-
-// Diagnosis
-tt.diagnose(input, expectedOutput, actualOutput)
-
-// Stats
-tt.stats()
-tt.health()
-```
-
----
-
-## Part of the Thread Suite
-
-Five open-source reliability tools for AI agents.
-
-| Tool | What it does |
-|------|--------------|
-| [iron-thread](https://www.npmjs.com/package/iron-thread) | Validates AI output structure before it hits your database |
-| **testthread** | Tests whether your agent behaves correctly across runs |
-| [promptthread](https://www.npmjs.com/package/promptthread) | Versions and tracks prompt performance over time |
-| [chainthread](https://www.npmjs.com/package/chainthread) | Agent handoff verification and governance protocol |
-| [policythread](https://www.npmjs.com/package/policythread) | Always-on compliance monitoring for production AI |
-
----
-
-## Links
-
-- **GitHub:** [github.com/eugene001dayne/test-thread](https://github.com/eugene001dayne/test-thread)
-- **API Docs:** [test-thread-cass.onrender.com/docs](https://test-thread-cass.onrender.com/docs)
-- **Dashboard:** [test-thread.lovable.app](https://test-thread.lovable.app)
-- **Python SDK:** [pypi.org/project/testthread](https://pypi.org/project/testthread/)
-
----
-
-Apache 2.0 — free to use, modify, and distribute.
+Apache-2.0

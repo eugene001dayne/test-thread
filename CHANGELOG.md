@@ -25,6 +25,12 @@ TestThread now runs on its own: one install, no outside database, no hosted serv
 - `PUT /suites/{id}/allowed-pii`, `allowed_pii` on suite creation, and matching client methods.
 - Client methods: `set_assertions`, `submit_trajectory`, `get_trajectories`, `import_csv`.
 
+### JavaScript client (npm `testthread@0.13.0`)
+- Rewritten for the current server: defaults to `http://127.0.0.1:8000`, sends `apiKey` (or
+  `TESTTHREAD_API_KEY`), raises `TestThreadError` with the server's explanation, and has the same new
+  methods as the Python client. No dependencies (uses Node's built-in `fetch`), Node 20 or newer,
+  and TypeScript types are included. `new TestThread(baseUrl, geminiKey)` still works.
+
 ### Fixed
 - A run that crashes is marked failed instead of staying "running" forever.
 - An agent that errors or times out fails that case; the rest of the run carries on.

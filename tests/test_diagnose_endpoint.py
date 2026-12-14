@@ -55,3 +55,15 @@ def test_a_failing_judge_is_a_502_not_an_empty_200(monkeypatch):
     assert response.status_code == 502
     assert "JUDGE_API_KEY" in response.json()["detail"]
     assert "diagnosis" not in response.json()
+
+def test_the_judge_is_asked_for_a_short_plain_text_answer(monkeypatch):
+    seen = {}
+
+    def fake(prompt, **kw):
+        seen["prompt"] = prompt.lower()
+        return fake_result()
+
+    monkeypatch.setattr(main, "ask_judge", fake)
+    client.post("/diagnose", json=BODY)
+    assert "plain text" in seen["prompt"] and "no markdown" in seen["prompt"]
+    assert "five short sentences" in seen["prompt"]

@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import os
 import re
 import json
@@ -9,9 +11,10 @@ import csv
 import io
 import time
 from contextlib import asynccontextmanager
+from importlib import resources
 from datetime import datetime, timezone
 from typing import Annotated, Any, List, Literal, Optional
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, StrictInt, StrictStr, StringConstraints, model_validator
@@ -54,11 +57,13 @@ def get_store():
 limiter = Limiter(key_func=get_remote_address)
 
 MIN_API_KEY_LENGTH = 16
+PUBLIC_PATHS = {"/", "/dashboard"}
 
 
 def require_api_key(request: Request):
-    """Every route needs the API key, except the health check at "/"."""
-    if request.url.path == "/":
+    """Every route needs the API key, except the health check at "/" and the dashboard page itself,
+    which holds no data (the page asks for the key, then sends it with each request it makes)."""
+    if request.url.path in PUBLIC_PATHS:
         return
     if (os.environ.get("TESTTHREAD_AUTH_DISABLED") or "").strip().lower() in {"1", "true", "yes", "on"}:
         return
@@ -455,6 +460,49 @@ def root():
         "status": "running",
         "description": "pytest for AI agents.",
     }
+
+# ── Dashboard page ────────────────────────────────────────────────────────────
+def _source_hash(html, tag):
+    """The CSP form of the page's one inline <script> or <style>: the browser runs exactly this text, nothing else."""
+    text = re.search(rf"<{tag}>(.*?)</{tag}>", html, re.DOTALL).group(1)
+    return "'sha256-" + base64.b64encode(hashlib.sha256(text.encode("utf-8")).digest()).decode("ascii") + "'"
+
+
+def build_dashboard(raw_html):
+    """The page and its response headers. Browsers read CR+LF as LF before checking the safety hash,
+    so the page is sent (and hashed) with LF line endings whatever the file on disk uses."""
+    html = raw_html.replace("\r\n", "\n")
+    policy = "; ".join([
+        "default-src 'none'",
+        f"script-src {_source_hash(html, 'script')}",
+        f"style-src {_source_hash(html, 'style')}",
+        "connect-src 'self'",
+        "img-src data:",
+        "base-uri 'none'",
+        "form-action 'none'",
+        "frame-ancestors 'none'",
+    ])
+    headers = {
+        "Content-Security-Policy": policy,
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+        "Cache-Control": "no-store",
+    }
+    return html, headers
+
+
+def _load_dashboard():
+    return build_dashboard(resources.files("testthread").joinpath("dashboard.html").read_text(encoding="utf-8"))
+
+
+DASHBOARD_HTML, DASHBOARD_HEADERS = _load_dashboard()
+
+
+@app.get("/dashboard", include_in_schema=False)
+def dashboard():
+    """A read-only page for looking at suites, runs and drift. It holds no data itself."""
+    return Response(content=DASHBOARD_HTML, media_type="text/html; charset=utf-8", headers=DASHBOARD_HEADERS)
+
 
 # ── Suites ────────────────────────────────────────────────────────────────────
 MAX_ALLOWED_PII = 50

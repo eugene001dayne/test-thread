@@ -34,6 +34,7 @@ def startup_report(env, host, port, min_key_length):
     """The lines printed before the server starts: where things are, and what is unsafe."""
     lines = [
         f"TestThread is starting at http://{host}:{port}",
+        f"Dashboard: http://{host}:{port}/dashboard",
         f"Database: {os.path.abspath(env.get('TESTTHREAD_DB') or 'testthread.db')}",
     ]
     key = (env.get("TESTTHREAD_API_KEY") or "").strip()

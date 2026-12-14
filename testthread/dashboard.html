@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>TestThread dashboard</title>
+<style>
+:root { color-scheme: light dark; --bg: #f7f7f9; --card: #ffffff; --text: #1d1d23; --muted: #6b6b78; --line: #e2e2ea; --good: #1a7f37; --bad: #cf222e; --warn: #9a6700; --accent: #3b5bdb; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #14141a; --card: #1c1c24; --text: #ececf1; --muted: #9a9aa8; --line: #2c2c38; --good: #3fb950; --bad: #ff7b72; --warn: #d29922; --accent: #8da2ff; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--card); }
+h1 { margin: 0; font-size: 20px; }
+h2 { margin: 28px 0 10px; font-size: 16px; }
+main { max-width: 1100px; margin: 0 auto; padding: 0 24px 60px; }
+button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
+button:hover { border-color: var(--accent); }
+input { font: inherit; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: var(--text); min-width: 280px; }
+.bar { display: flex; gap: 10px; align-items: center; color: var(--muted); }
+.cards { display: flex; flex-wrap: wrap; gap: 12px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 18px; min-width: 150px; }
+.card .n { font-size: 26px; font-weight: 600; }
+.card .l { color: var(--muted); font-size: 13px; }
+table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 500; font-size: 13px; }
+tr:last-child td { border-bottom: 0; }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; border: 1px solid currentColor; }
+.pass { color: var(--good); }
+.fail { color: var(--bad); }
+.warn { color: var(--warn); }
+.muted { color: var(--muted); }
+.error { color: var(--bad); }
+.banner { background: var(--card); border: 1px solid var(--bad); color: var(--bad); border-radius: 10px; padding: 10px 14px; margin-top: 20px; }
+.banner div + div { margin-top: 4px; }
+#login { max-width: 460px; margin: 60px auto; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 20px 24px; }
+#login .row { display: flex; gap: 8px; flex-wrap: wrap; }
+details { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; }
+summary { cursor: pointer; }
+pre { white-space: pre-wrap; word-break: break-word; margin: 8px 0 0; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.field { margin-top: 8px; }
+.field .k { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>TestThread</h1>
+  <div class="bar">
+    <span id="updated"></span>
+    <button id="refresh" type="button">Refresh</button>
+    <button id="logout" type="button">Forget key</button>
+  </div>
+</header>
+<main>
+  <section id="login" hidden>
+    <h2>Connect</h2>
+    <p class="muted">Enter the API key you set as <code>TESTTHREAD_API_KEY</code>. It stays in this browser tab only and is gone when you close it.</p>
+    <div class="row">
+      <input id="key" type="password" autocomplete="off" placeholder="API key" aria-label="API key">
+      <button id="connect" type="button">Connect</button>
+    </div>
+  </section>
+  <p id="error" class="error" hidden></p>
+  <div id="app" hidden>
+    <div id="banner" class="banner" hidden></div>
+    <h2>Overview</h2>
+    <div id="stats" class="cards"></div>
+    <h2>Suites</h2>
+    <div id="suites"></div>
+    <h2>Recent runs</h2>
+    <div id="runs"></div>
+    <section id="detail-section" hidden>
+      <h2 id="detail-title">Run details</h2>
+      <div id="detail"></div>
+    </section>
+    <section id="drift-section" hidden>
+      <h2>Production drift</h2>
+      <div id="drift"></div>
+    </section>
+  </div>
+</main>
+<script>
+(function () {
+  "use strict";
+  var KEY_NAME = "testthread-api-key";
+  var state = { key: null, suites: [], runs: [] };
+
+  function $(id) { return document.getElementById(id); }
+
+  // Everything that reaches the page from the server is shown with textContent, never as markup.
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+  function cell(row, content, className) {
+    var td = el("td", className);
+    if (content && typeof content === "object") td.appendChild(content); else td.textContent = content === undefined || content === null ? "" : String(content);
+    row.appendChild(td);
+    return td;
+  }
+  function badge(text, kind) { return el("span", "badge " + kind, text); }
+  function pct(value) { return value === null || value === undefined ? "\u2013" : (Math.round(Number(value) * 10) / 10) + "%"; }
+  function when(value) { var d = new Date(value); return isNaN(d.getTime()) ? String(value || "") : d.toLocaleString(); }
+  function show(node, visible) { node.hidden = !visible; }
+  function setError(message) { var box = $("error"); box.textContent = message || ""; show(box, !!message); }
+
+  function storedKey() { try { return sessionStorage.getItem(KEY_NAME); } catch (e) { return null; } }
+  function keepKey(key) { try { sessionStorage.setItem(KEY_NAME, key); } catch (e) { /* private mode: the key just is not kept */ } }
+  function forgetKey() { state.key = null; try { sessionStorage.removeItem(KEY_NAME); } catch (e) { /* nothing to forget */ } }
+
+  function api(path) {
+    var headers = {};
+    if (state.key) headers["Authorization"] = "Bearer " + state.key;
+    return fetch(path, { headers: headers }).then(function (res) {
+      return res.json().catch(function () { return null; }).then(function (data) {
+        if (!res.ok) {
+          var problem = new Error(data && typeof data.detail === "string" ? data.detail : "HTTP " + res.status);
+          problem.status = res.status;
+          throw problem;
+        }
+        return data;
+      });
+    });
+  }
+
+  function suiteName(id) {
+    for (var i = 0; i < state.suites.length; i++) if (state.suites[i].id === id) return state.suites[i].name;
+    return id;
+  }
+  function latestRunBySuite() {
+    var latest = {};
+    state.runs.forEach(function (run) { if (!latest[run.suite_id]) latest[run.suite_id] = run; }); // newest first
+    return latest;
+  }
+
+  function table(headings) {
+    var t = el("table");
+    var head = el("tr");
+    headings.forEach(function (h) { head.appendChild(el("th", "", h)); });
+    t.appendChild(head);
+    return t;
+  }
+
+  function renderStats(stats) {
+    var box = $("stats");
+    box.replaceChildren();
+    [["Suites", stats.total_suites], ["Test cases", stats.total_cases], ["Runs", stats.total_runs], ["Overall pass rate", pct(stats.overall_pass_rate)]].forEach(function (item) {
+      var card = el("div", "card");
+      card.appendChild(el("div", "n", item[1]));
+      card.appendChild(el("div", "l", item[0]));
+      box.appendChild(card);
+    });
+  }
+
+  function renderBanner() {
+    var box = $("banner");
+    box.replaceChildren();
+    var latest = latestRunBySuite();
+    state.suites.forEach(function (suite) {
+      var run = latest[suite.id];
+      if (run && run.regression) {
+        box.appendChild(el("div", "", "Regression in " + suite.name + ": pass rate fell from " + pct(run.prev_pass_rate) + " to " + pct(run.curr_pass_rate)));
+      }
+    });
+    show(box, box.children.length > 0);
+  }
+
+  function renderSuites() {
+    var box = $("suites");
+    box.replaceChildren();
+    if (!state.suites.length) { box.appendChild(el("p", "muted", "No suites yet. Create one with the API or a client library.")); return; }
+    var latest = latestRunBySuite();
+    var t = table(["Suite", "Agent endpoint", "Schedule", "Latest run"]);
+    state.suites.forEach(function (suite) {
+      var row = el("tr");
+      cell(row, suite.name);
+      cell(row, suite.agent_endpoint, "muted");
+      cell(row, suite.schedule && suite.schedule_enabled ? suite.schedule : "off", "muted");
+      var run = latest[suite.id];
+      if (!run) cell(row, "never run", "muted");
+      else if (run.status !== "completed") cell(row, badge(run.status, run.status === "failed" ? "fail" : "warn"));
+      else cell(row, badge(pct(run.curr_pass_rate), run.failed ? "fail" : "pass"));
+      t.appendChild(row);
+    });
+    box.appendChild(t);
+  }
+
+  function renderRuns() {
+    var box = $("runs");
+    box.replaceChildren();
+    if (!state.runs.length) { box.appendChild(el("p", "muted", "No runs yet.")); return; }
+    var t = table(["When", "Suite", "Status", "Passed", "Failed", "Pass rate", ""]);
+    state.runs.forEach(function (run) {
+      var row = el("tr");
+      cell(row, when(run.created_at), "muted");
+      cell(row, suiteName(run.suite_id));
+      cell(row, run.regression ? badge("regression", "fail") : badge(run.status, run.status === "completed" ? "pass" : run.status === "failed" ? "fail" : "warn"));
+      cell(row, run.passed);
+      cell(row, run.failed);
+      cell(row, pct(run.curr_pass_rate));
+      var open = el("button", "", "Open");
+      open.setAttribute("type", "button");
+      open.addEventListener("click", function () { showRun(run.id); });
+      cell(row, open);
+      t.appendChild(row);
+    });
+    box.appendChild(t);
+  }
+
+  function field(parent, name, value) {
+    if (value === null || value === undefined || value === "") return;
+    var wrap = el("div", "field");
+    wrap.appendChild(el("div", "k", name));
+    wrap.appendChild(el("pre", "", value));
+    parent.appendChild(wrap);
+  }
+
+  function showRun(id) {
+    return api("/runs/" + encodeURIComponent(id)).then(function (run) {
+      var box = $("detail");
+      box.replaceChildren();
+      $("detail-title").textContent = "Run " + when(run.created_at) + " \u2014 " + suiteName(run.suite_id);
+      (run.results || []).forEach(function (result) {
+        var item = el("details");
+        var summary = el("summary");
+        summary.appendChild(badge(result.status, result.status === "passed" ? "pass" : "fail"));
+        summary.appendChild(el("span", "", " " + result.case_name));
+        item.appendChild(summary);
+        field(item, "Reason", result.reason);
+        field(item, "Diagnosis", result.diagnosis);
+        field(item, "Agent answer", result.actual_output);
+        if (result.pii_detected) field(item, "Personal data found", result.pii_types + (result.pii_allowed && result.pii_allowed.length ? " (allowed: " + result.pii_allowed.join(", ") + ")" : ""));
+        if (result.trajectory_failures && result.trajectory_failures.length) field(item, "Trajectory", result.trajectory_failures.join("\n"));
+        field(item, "Latency", result.latency_ms === null || result.latency_ms === undefined ? null : result.latency_ms + " ms");
+        box.appendChild(item);
+      });
+      show($("detail-section"), true);
+    }).catch(function (err) { setError("Could not open that run: " + err.message); });
+  }
+
+  function loadDrift() {
+    var box = $("drift");
+    box.replaceChildren();
+    return Promise.all(state.suites.slice(0, 25).map(function (suite) {
+      return api("/monitor/" + encodeURIComponent(suite.id) + "/drift").catch(function () { return null; });
+    })).then(function (reports) {
+      var t = table(["Suite", "Samples", "Rolling pass rate", "Threshold", "Status"]);
+      var rows = 0;
+      reports.forEach(function (report, i) {
+        if (!report || !report.total_submissions) return;
+        var row = el("tr");
+        cell(row, state.suites[i].name);
+        cell(row, report.total_submissions);
+        cell(row, pct(report.rolling_pass_rate));
+        cell(row, pct(report.drift_threshold), "muted");
+        cell(row, report.drift_alert_active ? badge("DRIFT", "fail") : badge("steady", "pass"));
+        t.appendChild(row);
+        rows++;
+      });
+      if (rows) box.appendChild(t);
+      show($("drift-section"), rows > 0);
+    });
+  }
+
+  function showLogin(message) {
+    show($("app"), false);
+    show($("login"), true);
+    setError(message);
+  }
+
+  function load() {
+    setError("");
+    // Ask for the totals first: if the key is missing or wrong, that is one refused request, not three.
+    return api("/dashboard/stats").then(function (stats) {
+      return Promise.all([api("/suites"), api("/runs")]).then(function (rest) { return [stats, rest[0], rest[1]]; });
+    }).then(function (data) {
+      state.suites = data[1];
+      state.runs = data[2];
+      show($("login"), false);
+      show($("app"), true);
+      if (state.key) keepKey(state.key);
+      renderStats(data[0]);
+      renderBanner();
+      renderSuites();
+      renderRuns();
+      $("updated").textContent = "Updated " + new Date().toLocaleTimeString();
+      return loadDrift();
+    }).catch(function (err) {
+      if (err.status === 401 || err.status === 503) {
+        var rejected = !!state.key;
+        forgetKey();
+        showLogin(rejected || err.status === 503 ? err.message : "");
+      } else {
+        setError("Could not load the dashboard: " + err.message);
+      }
+    });
+  }
+
+  function connect() {
+    var typed = $("key").value.trim();
+    if (!typed) { setError("Enter your API key."); return; }
+    state.key = typed;
+    load();
+  }
+
+  $("connect").addEventListener("click", connect);
+  $("key").addEventListener("keydown", function (event) { if (event.key === "Enter") connect(); });
+  $("refresh").addEventListener("click", function () { load(); });
+  $("logout").addEventListener("click", function () {
+    forgetKey();
+    $("key").value = "";
+    showLogin("");
+  });
+
+  state.key = storedKey();
+  load();
+})();
+</script>
+</body>
+</html>

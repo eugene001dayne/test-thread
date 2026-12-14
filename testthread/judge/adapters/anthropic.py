@@ -3,6 +3,7 @@ import httpx
 from testthread.judge.errors import JudgeNetworkError, JudgeResponseError, error_for_status
 from testthread.judge.detail import extract_detail
 from testthread.judge.headers import parse_retry_after
+from testthread.judge.truncation import mark_if_cut_off
 
 DEFAULT_BASE_URL = "https://api.anthropic.com/v1"
 API_VERSION = "2023-06-01"
@@ -53,10 +54,11 @@ class AnthropicAdapter:
             raise error_for_status(response.status_code, retry_after=retry_after, detail=extract_detail(response.text, secrets=(self.api_key,)))
 
         try:
-            blocks = response.json()["content"]
+            body = response.json()
             text = "".join(
-                block["text"] for block in blocks if block.get("type") == "text"
+                block["text"] for block in body["content"] if block.get("type") == "text"
             )
+            cut_off = body.get("stop_reason") == "max_tokens"
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             raise JudgeResponseError(
                 "Anthropic returned no usable text."
@@ -66,4 +68,4 @@ class AnthropicAdapter:
             raise JudgeResponseError(
                 "Anthropic returned no text (the answer may have been a refusal or a tool call)."
             )
-        return text
+        return mark_if_cut_off(text, cut_off)

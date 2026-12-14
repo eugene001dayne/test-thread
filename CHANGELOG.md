@@ -10,6 +10,15 @@
   and the page runs under a strict Content-Security-Policy.
 - `testthread serve` prints the dashboard address.
 
+### Fixed
+- **Judge answers cut off mid-sentence.** The Gemini adapter read only the first part of a reply, so an
+  answer the model sent in several parts was truncated (the diagnosis in the dashboard ended in the
+  middle of a sentence). It now joins all the answer parts and ignores the model's private reasoning.
+  When a model really does stop at its output limit, the answer ends with an explicit
+  "cut off" note, for Gemini, Anthropic and OpenAI-compatible servers alike.
+- Diagnoses are requested as short plain text (at most five sentences), so they read well in the
+  dashboard and the API.
+
 ## [0.13.0] - 2026-12-11
 
 TestThread now runs on its own: one install, no outside database, no hosted service needed.

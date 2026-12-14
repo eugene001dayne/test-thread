@@ -3,6 +3,7 @@ import httpx
 from testthread.judge.errors import JudgeNetworkError, JudgeResponseError, error_for_status
 from testthread.judge.detail import extract_detail
 from testthread.judge.headers import parse_retry_after
+from testthread.judge.truncation import mark_if_cut_off
 
 BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
@@ -34,12 +35,18 @@ class GeminiAdapter:
             raise error_for_status(response.status_code, retry_after=retry_after, detail=extract_detail(response.text, secrets=(self.api_key,)))
 
         try:
-            text = response.json()["candidates"][0]["content"]["parts"][0]["text"]
-        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            candidate = response.json()["candidates"][0]
+            # An answer can arrive in several parts, and a model may add parts of private reasoning
+            # (marked "thought"). The answer is every part that is not reasoning, joined.
+            text = "".join(
+                part.get("text", "") for part in candidate["content"]["parts"] if not part.get("thought")
+            )
+            cut_off = candidate.get("finishReason") == "MAX_TOKENS"
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
             raise JudgeResponseError(
                 "Gemini returned no usable text. The prompt may have been blocked."
             ) from exc
 
         if not text.strip():
             raise JudgeResponseError("Gemini returned empty text.")
-        return text
+        return mark_if_cut_off(text, cut_off)

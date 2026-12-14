@@ -25,7 +25,7 @@ from slowapi.errors import RateLimitExceeded
 from testthread.judge.core import ask
 from testthread.judge.errors import JudgeConfigError, JudgeError
 from testthread.judge.factory import build_adapter
-from testthread.judge.diagnosis import Diagnoser
+from testthread.judge.diagnosis import STYLE as DIAGNOSIS_STYLE, Diagnoser
 from testthread.judge.gate import JudgeGate
 from testthread.netguard import UnsafeTargetError, check_url
 from testthread.outbound import private_targets_allowed, safe_post
@@ -785,7 +785,7 @@ class DiagnoseRequest(BaseModel):
 @app.post("/diagnose")
 def diagnose(body: DiagnoseRequest):
     prompt = (
-        f"A test failed for an AI agent. Diagnose why and suggest a fix.\n\n"
+        f"A test failed for an AI agent. {DIAGNOSIS_STYLE}\n\n"
         f"Input: {body.input}\nExpected: {body.expected_output}\nActual: {body.actual_output}"
     )
     try:

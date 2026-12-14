@@ -3,6 +3,7 @@ import httpx
 from testthread.judge.errors import JudgeNetworkError, JudgeResponseError, error_for_status
 from testthread.judge.detail import extract_detail
 from testthread.judge.headers import parse_retry_after
+from testthread.judge.truncation import mark_if_cut_off
 
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
 
@@ -40,7 +41,9 @@ class OpenAICompatAdapter:
             raise error_for_status(response.status_code, retry_after=retry_after, detail=extract_detail(response.text, secrets=(self.api_key,)))
 
         try:
-            text = response.json()["choices"][0]["message"]["content"]
+            choice = response.json()["choices"][0]
+            text = choice["message"]["content"]
+            cut_off = choice.get("finish_reason") == "length"
         except (ValueError, KeyError, IndexError, TypeError) as exc:
             raise JudgeResponseError(
                 "The model server returned no usable text."
@@ -48,4 +51,4 @@ class OpenAICompatAdapter:
 
         if not isinstance(text, str) or not text.strip():
             raise JudgeResponseError("The model server returned empty or null text.")
-        return text
+        return mark_if_cut_off(text, cut_off)

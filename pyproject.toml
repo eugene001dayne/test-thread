@@ -38,3 +38,6 @@ include = ["testthread*"]
 
 [tool.setuptools.dynamic]
 version = { attr = "testthread.__version__" }
+
+[tool.setuptools.package-data]
+testthread = ["dashboard.html"]

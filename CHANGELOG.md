@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **A built-in dashboard** at `/dashboard` (open `http://127.0.0.1:8000/dashboard` while `testthread serve`
+  is running). Read-only: totals, each suite's latest run, a regression banner, recent runs with every
+  case's reason, diagnosis and agent answer, and production drift. It asks for your API key once and
+  keeps it in that browser tab only. Everything that comes from your agents is shown as plain text,
+  and the page runs under a strict Content-Security-Policy.
+- `testthread serve` prints the dashboard address.
+
 ## [0.13.0] - 2026-12-11
 
 TestThread now runs on its own: one install, no outside database, no hosted service needed.

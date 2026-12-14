@@ -4,7 +4,8 @@
     python scripts/smoke_installed.py
 
 Checks that the plain install is just the client, that the [server] extra brings the server,
-that `testthread serve` really starts and answers, and that the Python client can talk to it.
+that `testthread serve` really starts and answers, that the Python client can talk to it, and that the
+dashboard page is inside the wheel and is served.
 """
 import json
 import os
@@ -16,6 +17,7 @@ import time
 import urllib.error
 import urllib.request
 import venv
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -98,6 +100,9 @@ def main():
         version = re.search(r'^__version__ = "([^"]+)"', (ROOT / "testthread" / "__init__.py").read_text(encoding="utf-8"), re.MULTILINE).group(1)
         assert wheel.name.startswith(f"testthread-{version}-"), f"built {wheel.name}, expected version {version}"
 
+        with zipfile.ZipFile(wheel) as built:
+            assert "testthread/dashboard.html" in built.namelist(), "the dashboard page is missing from the wheel"
+
         say("creating a clean environment")
         env_dir = work / "env"
         venv.EnvBuilder(with_pip=True).create(env_dir)
@@ -130,6 +135,10 @@ def main():
                 answer = wait_for_server(process, f"http://127.0.0.1:{PORT}/")
                 assert answer["status"] == "running", answer
                 run(python, "-c", CLIENT_CHECK, cwd=folder, env=environment)
+                with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/dashboard", timeout=10) as page:
+                    body = page.read().decode("utf-8")
+                    assert page.status == 200 and "TestThread" in body, "the dashboard page was not served"
+                    assert "script-src 'sha256-" in page.headers.get("Content-Security-Policy", ""), "the page has no safety policy"
             except BaseException:
                 stop(process)
                 log.flush()

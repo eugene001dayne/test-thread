@@ -65,3 +65,10 @@ def test_programming_errors_are_not_swallowed():
     ask = Recorder([KeyError("bug")])
     with pytest.raises(KeyError):
         Diagnoser(ask).diagnose(CASE, "5", "r")
+
+def test_the_judge_is_asked_for_a_short_plain_text_answer():
+    ask = Recorder([result()])
+    Diagnoser(ask).diagnose(CASE, "five", "no match")
+    prompt = ask.prompts[0].lower()
+    assert "plain text" in prompt and "no markdown" in prompt
+    assert "five short sentences" in prompt

@@ -136,3 +136,13 @@ def test_network_failure_is_retryable():
     with pytest.raises(JudgeNetworkError) as info:
         adapter.complete("hi")
     assert info.value.retryable is True
+
+def test_an_answer_that_hit_the_output_limit_says_so():
+    body = dict(OK_BODY, content=[{"type": "text", "text": "It is defaulting to a conversational echo"}], stop_reason="max_tokens")
+    text = make_adapter(lambda request: httpx.Response(200, json=body)).complete("q")
+    assert text.startswith("It is defaulting to a conversational echo")
+    assert "cut off" in text
+
+
+def test_a_finished_answer_is_returned_as_is():
+    assert make_adapter(lambda request: httpx.Response(200, json=OK_BODY)).complete("q") == "hello there"

@@ -58,7 +58,7 @@ class FakeElement {
   }
 }
 
-function boot({ needKey = null, storedKey = null, data }) {
+function boot({ needKey = null, storedKey = null, hash = "", data }) {
   const created = [];
   const byId = new Map();
   const document = {
@@ -70,7 +70,10 @@ function boot({ needKey = null, storedKey = null, data }) {
   };
   const store = new Map(storedKey ? [["testthread-api-key", storedKey]] : []);
   const calls = [];
+  const replaced = [];
   const sandbox = {
+    location: { hash, pathname: "/dashboard", search: "" },
+    history: { replaceState: (state, title, url) => replaced.push(url) },
     document,
     sessionStorage: {
       getItem: (k) => (store.has(k) ? store.get(k) : null),
@@ -93,7 +96,7 @@ function boot({ needKey = null, storedKey = null, data }) {
   };
   vm.createContext(sandbox);
   vm.runInContext(script, sandbox);
-  return { document, created, calls, store, id: (name) => document.getElementById(name) };
+  return { document, created, calls, store, replaced, id: (name) => document.getElementById(name) };
 }
 
 async function settle() {
@@ -261,4 +264,35 @@ test("it uses only the server it came from", async () => {
   const page = boot({ data: dataset });
   await settle();
   assert.ok(page.calls.every((call) => call.url.startsWith("/")));
+});
+
+// ---- opened by `testthread demo`
+
+test("a key in the address fragment connects without asking, and is removed from the address", async () => {
+  const page = boot({ needKey: "demo-key", hash: "#key=demo-key", data: dataset });
+  await settle();
+  assert.equal(page.id("login").hidden, true);
+  assert.equal(page.id("app").hidden, false);
+  assert.equal(page.calls[0].headers.Authorization, "Bearer demo-key");
+  assert.deepEqual(page.replaced, ["/dashboard"]);
+});
+
+test("a wrong key in the address fragment asks for the right one", async () => {
+  const page = boot({ needKey: "demo-key", hash: "#key=old-key", data: dataset });
+  await settle();
+  assert.equal(page.id("login").hidden, false);
+  assert.match(page.id("error").textContent, /invalid API key/);
+  assert.deepEqual(page.replaced, ["/dashboard"]);
+});
+
+test("a key with special characters in the address fragment is decoded", async () => {
+  const page = boot({ needKey: "a b&c", hash: "#key=a%20b%26c", data: dataset });
+  await settle();
+  assert.equal(page.id("app").hidden, false);
+});
+
+test("an address without a key leaves the address alone", async () => {
+  const page = boot({ data: dataset });
+  await settle();
+  assert.deepEqual(page.replaced, []);
 });

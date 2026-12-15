@@ -319,7 +319,15 @@ pre { white-space: pre-wrap; word-break: break-word; margin: 8px 0 0; padding: 8
     showLogin("");
   });
 
-  state.key = storedKey();
+  // `testthread demo` opens this page as /dashboard#key=...; the key is read, then removed from the address bar.
+  function keyFromAddress() {
+    var found = /[#&]key=([^&]+)/.exec(location.hash || "");
+    if (!found) return null;
+    try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { /* the key just stays in the address */ }
+    try { return decodeURIComponent(found[1]); } catch (e) { return null; }
+  }
+
+  state.key = keyFromAddress() || storedKey();
   load();
 })();
 </script>

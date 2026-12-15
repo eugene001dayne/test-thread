@@ -53,6 +53,14 @@ def get_store():
             _store = Store(os.environ.get("TESTTHREAD_DB") or "testthread.db")
         return _store
 
+def close_store():
+    """Close the database and forget it; the next get_store() opens TESTTHREAD_DB afresh."""
+    global _store
+    with _store_lock:
+        if _store is not None:
+            _store.close()
+            _store = None
+
 # ── App setup ─────────────────────────────────────────────────────────────────
 limiter = Limiter(key_func=get_remote_address)
 

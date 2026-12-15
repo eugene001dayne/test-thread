@@ -15,6 +15,13 @@
   an answer that otherwise looks right, and a required step (an identity check) skipped. It prints the
   story and opens the dashboard already signed in. `--no-browser`, `--no-wait` and `--port` are available.
 
+### Changed
+- **The README is rewritten** for the current version: a plain-language story, a two-minute start
+  (`testthread demo`), the dashboard screenshot, personal-data and tool-use checks explained, a
+  troubleshooting list, and a route table. Tests keep it honest: every command, setting, client
+  method, link and route it mentions must exist, and every route must be listed.
+- `testthread demo` words the regression line more simply.
+
 ### Fixed
 - **Judge answers cut off mid-sentence.** The Gemini adapter read only the first part of a reply, so an
   answer the model sent in several parts was truncated (the diagnosis in the dashboard ended in the

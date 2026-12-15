@@ -215,7 +215,9 @@ def tell_story(before, after, dashboard_url):
         f"   {after['passed']}/{after['total']} passed ({after['curr_pass_rate']:g}%)",
     ]
     if after.get("regression"):
-        lines.append(f"   REGRESSION: {after['regression_message']}")
+        lines.append(
+            f"   REGRESSION: pass rate fell from {after['prev_pass_rate']:g}% to {after['curr_pass_rate']:g}%"
+        )
     for result in after["results"]:
         if result["status"] == "failed":
             lines.append(f"   FAIL  {result['case_name']}")

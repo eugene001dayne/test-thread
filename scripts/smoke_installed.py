@@ -148,6 +148,15 @@ def main():
                 stop(process)
         assert (folder / "testthread.db").exists(), "the database was not created in the folder it ran in"
 
+        say("running `testthread demo` from the installed package")
+        story = subprocess.run(
+            [str(tool(env_dir, "testthread")), "demo", "--no-browser", "--no-wait"],
+            cwd=folder, env=environment, capture_output=True, text=True, timeout=180,
+        )
+        assert story.returncode == 0, story.stdout + story.stderr
+        assert "6/6 passed" in story.stdout and "REGRESSION" in story.stdout, story.stdout
+        assert "FAIL  verifies identity before cancelling" in story.stdout, story.stdout
+
     say("all good: the built package installs and runs on its own")
 
 

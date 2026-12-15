@@ -27,6 +27,10 @@ def build_parser():
     serve = commands.add_parser("serve", help="start the TestThread server")
     serve.add_argument("--host", default="127.0.0.1", help="address to listen on (default: 127.0.0.1, this computer only)")
     serve.add_argument("--port", type=port_number, default=8000, help="port to listen on (default: 8000)")
+    demo = commands.add_parser("demo", help="a two-minute tour with a toy agent (no accounts, nothing kept)")
+    demo.add_argument("--no-browser", action="store_true", help="do not open the dashboard in your browser")
+    demo.add_argument("--no-wait", action="store_true", help="print the story and exit instead of staying up")
+    demo.add_argument("--port", type=port_number, default=None, help="port for the demo server (default: any free one)")
     return parser
 
 
@@ -54,8 +58,23 @@ def startup_report(env, host, port, min_key_length):
     return lines
 
 
+def run_demo_command(args):
+    try:
+        from testthread import demo
+    except ModuleNotFoundError as err:
+        print(
+            f"The demo needs extra packages ({err.name} is missing). Install them with:\n"
+            '  pip install "testthread[server]"',
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    demo.run_demo(open_browser=not args.no_browser, wait=not args.no_wait, port=args.port)
+
+
 def main(argv=None):
     args = build_parser().parse_args(argv)
+    if args.command == "demo":
+        return run_demo_command(args)
     try:
         import uvicorn
         from testthread import server  # loads .env, so the report below sees the same settings the server will

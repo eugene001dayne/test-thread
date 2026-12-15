@@ -9,6 +9,11 @@
   keeps it in that browser tab only. Everything that comes from your agents is shown as plain text,
   and the page runs under a strict Content-Security-Policy.
 - `testthread serve` prints the dashboard address.
+- **`testthread demo`**, a two-minute tour with no accounts and no setup. It starts a toy support bot
+  and a private TestThread server (temporary data, random API key), checks the bot, "ships an update"
+  that breaks three things, and checks it again: a regression, a wrong fact, customer data leaking into
+  an answer that otherwise looks right, and a required step (an identity check) skipped. It prints the
+  story and opens the dashboard already signed in. `--no-browser`, `--no-wait` and `--port` are available.
 
 ### Fixed
 - **Judge answers cut off mid-sentence.** The Gemini adapter read only the first part of a reply, so an

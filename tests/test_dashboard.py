@@ -125,3 +125,15 @@ def test_windows_line_endings_do_not_break_the_safety_hash():
     html, headers = main.build_dashboard(page_text().replace("\n", "\r\n"))
     assert "\r" not in html
     assert sha256_source(inline("script")) in headers["Content-Security-Policy"]
+
+
+def test_the_dashboard_can_be_opened_already_connected_from_the_address_fragment():
+    script = inline("script")
+    assert "location.hash" in script
+    assert "location.search" not in script.replace('location.pathname + location.search', "")  # never from the query string
+    assert "replaceState" in script  # the key is removed from the address bar once read
+
+
+def test_the_install_check_runs_the_demo():
+    text = (ROOT / "scripts" / "smoke_installed.py").read_text(encoding="utf-8")
+    assert '"demo"' in text and "--no-wait" in text

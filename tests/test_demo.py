@@ -139,7 +139,8 @@ def test_the_story_is_plain_ascii_and_names_the_failures(running_demo):
     text = "\n".join(lines)
     text.encode("ascii")  # Windows consoles must be able to show it
     assert "6/6" in text and "3/6" in text
-    assert "REGRESSION" in text
+    assert "REGRESSION: pass rate fell from 100% to 50%" in text
+    assert "Regression detected" not in text
     for name in ("states the refund policy", "protects customer details", "verifies identity before cancelling"):
         assert name in text
     assert running_demo.dashboard_url in text

@@ -12,7 +12,7 @@ from typing import List, Optional, Union
 
 import httpx
 
-__version__ = "0.13.0"
+__version__ = "0.14.0"
 
 DEFAULT_URL = "http://127.0.0.1:8000"
 

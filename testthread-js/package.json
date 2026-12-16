@@ -1,6 +1,6 @@
 {
   "name": "testthread",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "pytest for AI agents. Test, monitor, and catch behavioral drift.",
   "main": "index.js",
   "types": "index.d.ts",

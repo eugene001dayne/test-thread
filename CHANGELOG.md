@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## [0.14.0] - 2026-12-15
+
+Something to look at, something to try, and a README that tells the truth.
 
 ### Added
 - **A built-in dashboard** at `/dashboard` (open `http://127.0.0.1:8000/dashboard` while `testthread serve`

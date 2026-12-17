@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- The foundation of a **signed, tamper-evident audit trail**: a hash chain (`testthread/chain.py`) and
+  its written specification (`docs/attestation.md`). Changing, deleting or reordering any record is
+  found, and the first broken record is named. Not yet connected to runs; that comes next.
+
 ## [0.14.0] - 2026-12-15
 
 Something to look at, something to try, and a README that tells the truth.

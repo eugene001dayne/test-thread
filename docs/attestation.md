@@ -52,12 +52,29 @@ link that fails is reported, so you know where the damage starts.
 - A chain alone can be rebuilt from scratch by whoever controls the storage. **Signatures** (planned)
   make rewriting require the signing key, and a published head makes it detectable.
 
+## Signatures
+
+Every link's hash is signed with **Ed25519**. The signed bytes are the label `testthread-attestation-v1`
+followed by a newline, then the 32 raw bytes of the hash. The label means a signature made for
+TestThread cannot be replayed for anything else, and nothing else's signature can pass as one of ours.
+
+- A signed link carries two more fields: `key_id` and `signature` (128 hex characters).
+- `key_id` is the SHA-256 (hex) of the 32 raw bytes of the public key.
+- The signing key is created automatically the first time it is needed and stored as a PEM file
+  named `testthread.key`, next to the database (or wherever `TESTTHREAD_SIGNING_KEY` points). It is
+  readable by its owner only. **Whoever holds this file can sign records**, so back it up and keep
+  it private. A key file that exists but cannot be read is never replaced.
+- To verify you need only the public key (and its `key_id`), never the private one. Several keys may
+  be trusted at once, so records signed before a key was replaced still verify.
+- Someone who rewrites the storage can recompute every hash, but **cannot recompute the signatures
+  without the key**. With the signature check in place, rewriting history needs the key, and a head
+  hash published elsewhere makes even that detectable.
+
 ## Planned
 
 - **Run records:** one per run, holding the suite, the run, counts, pass rate in thousandths, the judge
   provider and model, and for each case its outcome and a SHA-256 of the agent's answer (the answer itself
   may contain personal data, so it never goes into the chain).
-- **Signatures:** Ed25519 over each link's hash, with the public key and its id exported alongside.
 - **Commands and routes:** export a bundle, verify it offline, show the head.
 
 ## Worked example
@@ -81,3 +98,14 @@ This record, chained as link 1 from the genesis:
 has this link hash (computed independently with plain `hashlib`):
 
 `3d74785a029a6fa7a9bd4c64b8303e598d687217c6e56608d304053920c89c57`
+
+## Worked example of a signature
+
+The private key is the first test key of RFC 8032 (seed
+`9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60`, public key
+`d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a`). Signing the hash
+`abababababababababababababababababababababababababababababababab` gives the signature below. Ed25519 is deterministic, so everyone gets the same bytes:
+
+hash `abababababababababababababababababababababababababababababababab`
+
+signature `82dcdbad592fcc77925e89e4c33a88ae7b260a61de177f05ae76a5597484886ca9bdb7ded2df44d12057ac13226784db273ea7469769a1481f49aa9d39e34206`

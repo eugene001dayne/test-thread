@@ -25,7 +25,11 @@ server = [
     "pydantic",
     "apscheduler>=3.10,<4",
     "slowapi",
+    "cryptography",
 ]
+# Just enough to check an exported audit trail on a machine that does not run the server:
+#   pip install "testthread[verify]"
+verify = ["cryptography"]
 
 [project.scripts]
 testthread = "testthread.cli:main"

@@ -35,7 +35,7 @@ def test_the_client_needs_only_httpx(project):
 
 def test_the_server_extra_lists_what_the_server_needs(project):
     assert names(project["optional-dependencies"]["server"]) == {
-        "fastapi", "uvicorn", "pydantic", "apscheduler", "slowapi",
+        "fastapi", "uvicorn", "pydantic", "apscheduler", "slowapi", "cryptography",
     }
 
 

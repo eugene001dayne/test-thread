@@ -6,6 +6,10 @@
 - The foundation of a **signed, tamper-evident audit trail**: a hash chain (`testthread/chain.py`) and
   its written specification (`docs/attestation.md`). Changing, deleting or reordering any record is
   found, and the first broken record is named. Not yet connected to runs; that comes next.
+- **Signatures for the audit trail** (`testthread/signing.py`): Ed25519 signing key created
+  automatically and stored privately next to the database, signed links, and verification that
+  names the first bad record. New dependency `cryptography` (in `testthread[server]`, and alone in
+  `testthread[verify]`).
 
 ## [0.14.0] - 2026-12-15
 

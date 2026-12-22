@@ -70,12 +70,23 @@ TestThread cannot be replayed for anything else, and nothing else's signature ca
   without the key**. With the signature check in place, rewriting history needs the key, and a head
   hash published elsewhere makes even that detectable.
 
+## Storage
+
+Links live in one table, `attestations` (database migration 5), in the same database as the results:
+`seq` (the primary key), `run_id`, `record` (the **exact canonical text that was hashed**), `prev_hash`,
+`hash`, `key_id`, `signature`, `created_at`. The table is **append-only**: database triggers refuse
+`UPDATE` and `DELETE`. That stops accidents and casual edits; it does not stop someone who controls the
+file, which is what the signatures and a published head are for. A link is built, signed and stored
+under one lock, so runs finishing at the same moment still make a single unbroken chain, and if signing
+fails nothing is stored.
+
 ## Planned
 
 - **Run records:** one per run, holding the suite, the run, counts, pass rate in thousandths, the judge
   provider and model, and for each case its outcome and a SHA-256 of the agent's answer (the answer itself
   may contain personal data, so it never goes into the chain).
 - **Commands and routes:** export a bundle, verify it offline, show the head.
+- **Runs:** every finished run appends a link automatically.
 
 ## Worked example
 

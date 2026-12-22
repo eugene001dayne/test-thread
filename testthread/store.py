@@ -5,6 +5,8 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from testthread import chain
+
 
 class StoreError(Exception):
     """Base class for storage problems."""
@@ -104,6 +106,23 @@ MIGRATIONS = [
     """
     ALTER TABLE test_suites ADD COLUMN allowed_pii TEXT;
     ALTER TABLE test_results ADD COLUMN pii_allowed TEXT;
+    """,
+    """
+    CREATE TABLE attestations (
+        seq INTEGER PRIMARY KEY,
+        run_id TEXT,
+        record TEXT NOT NULL,
+        prev_hash TEXT NOT NULL,
+        hash TEXT NOT NULL UNIQUE,
+        key_id TEXT NOT NULL,
+        signature TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_attestations_run ON attestations(run_id);
+    CREATE TRIGGER attestations_no_update BEFORE UPDATE ON attestations
+    BEGIN SELECT RAISE(ABORT, 'attestations are append-only'); END;
+    CREATE TRIGGER attestations_no_delete BEFORE DELETE ON attestations
+    BEGIN SELECT RAISE(ABORT, 'attestations are append-only'); END;
     """,
 ]
 
@@ -469,3 +488,62 @@ class Store:
         if run is None:
             raise NotFound("That run does not exist.")
         return run
+
+    # ---- the signed audit trail (docs/attestation.md)
+    @staticmethod
+    def _attestation(row):
+        return {
+            "seq": row["seq"], "run_id": row["run_id"], "record": json.loads(row["record"]),
+            "prev_hash": row["prev_hash"], "hash": row["hash"], "key_id": row["key_id"],
+            "signature": row["signature"], "created_at": row["created_at"],
+        }
+
+    def attestation_head(self):
+        """(seq, hash) of the newest link, or (0, genesis) when the trail is empty."""
+        with self._lock:
+            row = self._db.execute("SELECT seq, hash FROM attestations ORDER BY seq DESC LIMIT 1").fetchone()
+        return (row["seq"], row["hash"]) if row else (0, chain.GENESIS)
+
+    def append_attestation(self, record, run_id, sign):
+        """Add one link. `sign(hash_hex)` returns (key_id, signature_hex). The link is built and stored
+        under one lock, so concurrent runs still make a single unbroken chain; if the record cannot be
+        hashed or signing fails, nothing is stored."""
+        text = chain.canonical_bytes(record).decode("utf-8")  # refuses fractions etc. before anything else
+        stored = json.loads(text)
+        with self._lock:
+            seq, previous = self.attestation_head()
+            link = chain.make_link(seq + 1, previous, stored)
+            key_id, signature = sign(link["hash"])
+            created = _now()
+            try:
+                self._db.execute(
+                    "INSERT INTO attestations (seq, run_id, record, prev_hash, hash, key_id, signature, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (link["seq"], run_id, text, previous, link["hash"], key_id, signature, created),
+                )
+            except sqlite3.IntegrityError:
+                self._db.rollback()
+                raise StoreError("The audit trail changed while a link was being added. Try again.") from None
+            self._db.commit()
+        return {**link, "run_id": run_id, "key_id": key_id, "signature": signature, "created_at": created}
+
+    def list_attestations(self, after_seq=0, limit=None):
+        sql = "SELECT * FROM attestations WHERE seq > ? ORDER BY seq ASC"
+        params = [int(after_seq)]
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(int(limit))
+        with self._lock:
+            rows = self._db.execute(sql, params).fetchall()
+        return [self._attestation(row) for row in rows]
+
+    def attestation_for_run(self, run_id):
+        with self._lock:
+            row = self._db.execute(
+                "SELECT * FROM attestations WHERE run_id = ? ORDER BY seq ASC LIMIT 1", (run_id,)
+            ).fetchone()
+        return self._attestation(row) if row else None
+
+    def count_attestations(self):
+        with self._lock:
+            return self._db.execute("SELECT COUNT(*) FROM attestations").fetchone()[0]

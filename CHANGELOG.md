@@ -10,6 +10,9 @@
   automatically and stored privately next to the database, signed links, and verification that
   names the first bad record. New dependency `cryptography` (in `testthread[server]`, and alone in
   `testthread[verify]`).
+- **Storage for the audit trail** (database migration 5): an append-only `attestations` table, with
+  functions to append a signed link, read the chain in pages, and find the link for a run. Existing
+  databases upgrade in place.
 
 ## [0.14.0] - 2026-12-15
 

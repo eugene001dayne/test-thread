@@ -124,6 +124,18 @@ MIGRATIONS = [
     CREATE TRIGGER attestations_no_delete BEFORE DELETE ON attestations
     BEGIN SELECT RAISE(ABORT, 'attestations are append-only'); END;
     """,
+    """
+    ALTER TABLE test_results ADD COLUMN hash_salt TEXT;
+    CREATE TABLE signing_keys (
+        key_id TEXT PRIMARY KEY,
+        public_key TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    CREATE TRIGGER signing_keys_no_update BEFORE UPDATE ON signing_keys
+    BEGIN SELECT RAISE(ABORT, 'signing keys are append-only'); END;
+    CREATE TRIGGER signing_keys_no_delete BEFORE DELETE ON signing_keys
+    BEGIN SELECT RAISE(ABORT, 'signing keys are append-only'); END;
+    """,
 ]
 
 
@@ -327,21 +339,21 @@ class Store:
     def add_result(self, run_id, case_id, case_name, status, actual_output=None, reason=None,
                    diagnosis=None, latency_ms=None, pii_detected=False, pii_types=None,
                    input_tokens=0, output_tokens=0, estimated_cost_usd=0.0,
-                   trajectory_passed=None, trajectory_failures=None, pii_allowed=None):
+                   trajectory_passed=None, trajectory_failures=None, pii_allowed=None, hash_salt=None):
         result_id = str(uuid.uuid4())
         with self._lock:
             try:
                 self._db.execute(
                     "INSERT INTO test_results (id, run_id, case_id, case_name, status, actual_output, "
                     "reason, diagnosis, latency_ms, pii_detected, pii_types, input_tokens, output_tokens, "
-                    "estimated_cost_usd, trajectory_passed, trajectory_failures, pii_allowed, created_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "estimated_cost_usd, trajectory_passed, trajectory_failures, pii_allowed, hash_salt, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (result_id, run_id, case_id, case_name, status, actual_output, reason, diagnosis,
                      latency_ms, int(bool(pii_detected)), pii_types, input_tokens, output_tokens,
                      estimated_cost_usd,
                      None if trajectory_passed is None else int(bool(trajectory_passed)),
                      None if trajectory_failures is None else json.dumps(trajectory_failures),
-                     _json_text(pii_allowed), _now()),
+                     _json_text(pii_allowed), hash_salt, _now()),
                 )
             except sqlite3.IntegrityError:
                 self._db.rollback()
@@ -492,8 +504,12 @@ class Store:
     # ---- the signed audit trail (docs/attestation.md)
     @staticmethod
     def _attestation(row):
+        try:
+            record = json.loads(row["record"])
+        except ValueError:
+            record = None  # damaged on disk: verification then reports this link as changed
         return {
-            "seq": row["seq"], "run_id": row["run_id"], "record": json.loads(row["record"]),
+            "seq": row["seq"], "run_id": row["run_id"], "record": record,
             "prev_hash": row["prev_hash"], "hash": row["hash"], "key_id": row["key_id"],
             "signature": row["signature"], "created_at": row["created_at"],
         }
@@ -547,3 +563,27 @@ class Store:
     def count_attestations(self):
         with self._lock:
             return self._db.execute("SELECT COUNT(*) FROM attestations").fetchone()[0]
+
+    def add_signing_key(self, key_id, public_key):
+        """Remember a public key, so records it signed can still be checked after the key is replaced."""
+        with self._lock:
+            self._db.execute(
+                "INSERT OR IGNORE INTO signing_keys (key_id, public_key, created_at) VALUES (?, ?, ?)",
+                (key_id, public_key, _now()),
+            )
+            self._db.commit()
+
+    def signing_keys(self):
+        """{key_id: public_key_hex} for every key that has signed here."""
+        with self._lock:
+            rows = self._db.execute("SELECT key_id, public_key FROM signing_keys").fetchall()
+        return {row["key_id"]: row["public_key"] for row in rows}
+
+    def completed_run_ids(self):
+        """Every finished run, oldest first."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id FROM test_runs WHERE completed_at IS NOT NULL AND status = 'completed' "
+                "ORDER BY created_at, rowid"
+            ).fetchall()
+        return [row["id"] for row in rows]

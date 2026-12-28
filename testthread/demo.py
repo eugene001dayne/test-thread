@@ -16,7 +16,8 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SUPPORT_ADDRESS = "support@acme.com"
-ENV_NAMES = ("TESTTHREAD_API_KEY", "TESTTHREAD_AUTH_DISABLED", "TESTTHREAD_DB", "ALLOW_PRIVATE_TARGETS")
+ENV_NAMES = ("TESTTHREAD_API_KEY", "TESTTHREAD_AUTH_DISABLED", "TESTTHREAD_DB", "ALLOW_PRIVATE_TARGETS",
+             "TESTTHREAD_SIGNING_KEY", "TESTTHREAD_ATTEST")
 
 CASES = [
     {"name": "greets the customer", "input": "hi there", "expected": "hello"},
@@ -166,6 +167,8 @@ def start_demo(port=None):
         TESTTHREAD_API_KEY=demo.api_key,
         TESTTHREAD_AUTH_DISABLED="false",
         TESTTHREAD_DB=demo.db_path,
+        TESTTHREAD_SIGNING_KEY=os.path.join(demo._folder.name, "demo.key"),  # never your own key
+        TESTTHREAD_ATTEST="true",
         ALLOW_PRIVATE_TARGETS="true",  # the toy agent lives on this computer
     )
     try:

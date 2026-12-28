@@ -219,6 +219,8 @@ All settings can live in a `.env` file in the folder where you run `testthread s
 | `TESTTHREAD_AUTH_DISABLED` | `true` skips the key. Own machine only, while developing |
 | `CORS_ORIGINS` | Websites allowed to call the API from a browser (default: none) |
 | `JUDGE_PROVIDER`, `JUDGE_MODEL`, `JUDGE_API_KEY`, `JUDGE_BASE_URL`, `JUDGE_TIMEOUT` | The judge model, above |
+| `TESTTHREAD_ATTEST` | Every completed run is added to a signed audit trail; `false` switches that off |
+| `TESTTHREAD_SIGNING_KEY` | Where the signing key lives (default: `testthread.key` next to the database). Back it up, keep it private |
 | `TESTTHREAD_URL` | For the clients: where the server is (default `http://127.0.0.1:8000`) |
 
 ## Safety
@@ -284,6 +286,10 @@ serves interactive documentation at `/docs`.
 | `GET` | `/dashboard/stats` | Totals and overall pass rate |
 | `POST` | `/monitor` | Send in a real conversation |
 | `GET` | `/monitor/{id}/drift` | Drift status for a suite |
+| `GET` | `/attestation/head` | Newest link of the signed audit trail |
+| `GET` | `/attestation/public-key` | The key that signs the audit trail |
+| `GET` | `/attestation/export` | The signed links, to keep or hand to someone |
+| `GET` | `/attestation/verify` | Check the whole trail and list runs missing from it |
 
 ## Working on TestThread
 

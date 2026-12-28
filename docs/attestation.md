@@ -1,9 +1,9 @@
 # TestThread signed audit trail: specification (work in progress)
 
-TestThread will keep a **tamper-evident record of every test run**, so that anyone can later check that
-results were not edited, removed or reordered. This page is the specification the code follows. The part
-that exists today is the **hash chain** (`testthread/chain.py`). Signatures, the signing key, the run
-records and the commands come in the following steps and are marked *planned*.
+TestThread keeps a **tamper-evident record of every completed test run**, so that anyone can later check
+that results were not edited, removed or reordered. This page is the specification the code follows.
+Today: the hash chain, the signatures, the storage, the run records and the HTTP routes. The offline
+commands and the dashboard view come next and are marked *planned*.
 
 ## The idea in one paragraph
 
@@ -48,9 +48,15 @@ link that fails is reported, so you know where the damage starts.
   (a release note, a repository, a ticket) can reveal that. Compare the chain's head with the published
   one; `verify` accepts it as `expected_head`.
 - **It does not prove** that the agent is good, that the tests were adequate, or that the tests were not
-  run selectively. That is why every run is chained, failures included, and why sequence gaps are visible.
-- A chain alone can be rebuilt from scratch by whoever controls the storage. **Signatures** (planned)
-  make rewriting require the signing key, and a published head makes it detectable.
+  run selectively. That is why every completed run is chained, failures included, and why sequence gaps
+  are visible. A run that crashed, or ran with attestation switched off, has no link: the server's verify
+  report lists such runs, an exported chain cannot.
+- A chain alone can be rebuilt from scratch by whoever controls the storage. **Signatures** make
+  rewriting require the signing key, and a published head makes it detectable.
+- **It does not prove who signed.** The public keys in an export come from the same server as the links.
+  To know the records are really someone's, get their `key_id` from them by another route and compare.
+- It protects the chain, not the other database tables. Editing a stored result does not break the
+  chain; it shows when the result no longer matches its hash in the record.
 
 ## Signatures
 
@@ -80,13 +86,69 @@ file, which is what the signatures and a published head are for. A link is built
 under one lock, so runs finishing at the same moment still make a single unbroken chain, and if signing
 fails nothing is stored.
 
+## Run records
+
+Every run that completes appends one link. Its record (version 1):
+
+| Field | Meaning |
+|-------|---------|
+| `v`, `kind` | `1` and `"run"` |
+| `suite`, `suite_id`, `run` | The suite's name and id, and the run's id |
+| `started_at`, `completed_at` | Times, as stored with the run |
+| `total`, `passed`, `failed` | Case counts |
+| `pass_permille`, `prev_pass_permille` | Pass rate in thousandths (rounded half up); the previous run's, or `null` |
+| `regression` | Whether the pass rate fell |
+| `judge` | The `provider` and `model` of each judge model that answered during the run |
+| `cases` | One entry per case, in run order, as below |
+
+Each case entry holds `case_id`, `name`, `match_type`, `method` (how it was judged: `exact`, `regex`,
+`contains`, `semantic`, `contains_fallback` or `agent_error`), `status`, `input_hash`, `expected_hash`,
+`output_hash`, `reason_hash`, `pii` (the kinds found), `pii_allowed` (how many values were let through)
+and `trajectory` (`passed`, `failed` or `none`).
+
+**Readable by anyone who has the record:** suite and case names, counts, outcomes and the kinds of
+personal data found. Do not put secrets or personal data in names. **Not in the record:** the input, the
+expected text, the agent's answer and the reason.
+
+## Salted hashes
+
+A plain hash of a short answer (a phone number, "yes") can be found by trying every possibility. So each
+case of each run gets its own random 32-byte salt, kept in the local database (`hash_salt` on the result)
+and **never put in the chain or an export**.
+
+```
+field key = HMAC-SHA-256( key = salt,      message = field name )
+hash      = HMAC-SHA-256( key = field key, message = text as UTF-8 )
+```
+
+The field names are `input`, `expected`, `output` and `reason`. A missing text counts as empty.
+
+**To prove what one field was,** hand over the text and that field's key. The other person computes the
+hash and compares it with the signed record. The key opens that one field only, so do not hand over the
+salt. `testthread.attest.field_key` and `testthread.attest.text_hash` do the two steps. The salt is also
+returned with each result by the API, to anyone holding the API key, who can already read the texts.
+
+## Runs and routes
+
+Attestation is on unless `TESTTHREAD_ATTEST` is `false`. The run summary says what happened in
+`attestation`: `signed` (with `seq`, `hash`, `key_id`), `disabled`, or `failed` (with `error`). A problem
+while recording never fails the run. `GET /runs/{id}` shows the run's link, or `null`.
+
+| Route | Returns |
+|-------|---------|
+| `GET /attestation/head` | `seq`, `hash` and `key_id` of the newest link. Publish the hash to pin history |
+| `GET /attestation/public-key` | The current key: `algorithm`, `key_id`, `public_key` |
+| `GET /attestation/export?after=N` | `format` (`testthread-attestation-export-v1`), `keys`, `links` after number N |
+| `GET /attestation/verify` | `ok`, `count`, `head`, `first_bad_seq`, `reason`, `key_ids`, and the completed runs with no link (`unattested_count`, first 100 in `unattested_runs`) |
+
+The server remembers the public key of every key that has signed (table `signing_keys`, migration 6,
+append-only), so links made before a key was replaced still verify and export. A verify report that names
+a `key_id` you do not recognise deserves a look.
+
 ## Planned
 
-- **Run records:** one per run, holding the suite, the run, counts, pass rate in thousandths, the judge
-  provider and model, and for each case its outcome and a SHA-256 of the agent's answer (the answer itself
-  may contain personal data, so it never goes into the chain).
-- **Commands and routes:** export a bundle, verify it offline, show the head.
-- **Runs:** every finished run appends a link automatically.
+- **Offline commands:** export a bundle to a file and verify it on another computer.
+- **Dashboard view** of the chain.
 
 ## Worked example
 
@@ -120,3 +182,13 @@ The private key is the first test key of RFC 8032 (seed
 hash `abababababababababababababababababababababababababababababababab`
 
 signature `82dcdbad592fcc77925e89e4c33a88ae7b260a61de177f05ae76a5597484886ca9bdb7ded2df44d12057ac13226784db273ea7469769a1481f49aa9d39e34206`
+
+## Worked example of a salted hash
+
+Computed with plain `hmac`:
+
+- salt `0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f`
+- field `output`
+- text `Your refund is on its way.`
+- field key `828203103d474e52aa2a674630da9f9e37ca9a40cd790ea753a9079547cfce32`
+- hash `77dab6b909392347c925a2d6e678d37d4200fd0cfb31b1b4e32655b9b25fd366`

@@ -5,7 +5,7 @@
 ### Added
 - The foundation of a **signed, tamper-evident audit trail**: a hash chain (`testthread/chain.py`) and
   its written specification (`docs/attestation.md`). Changing, deleting or reordering any record is
-  found, and the first broken record is named. Not yet connected to runs; that comes next.
+  found, and the first broken record is named.
 - **Signatures for the audit trail** (`testthread/signing.py`): Ed25519 signing key created
   automatically and stored privately next to the database, signed links, and verification that
   names the first bad record. New dependency `cryptography` (in `testthread[server]`, and alone in
@@ -13,6 +13,13 @@
 - **Storage for the audit trail** (database migration 5): an append-only `attestations` table, with
   functions to append a signed link, read the chain in pages, and find the link for a run. Existing
   databases upgrade in place.
+- **Every completed run is now signed into the audit trail.** The run result has an `attestation` entry
+  and `GET /runs/{id}` shows the link. The record holds no inputs or answers, only salted hashes of them
+  (database migration 6). A signing key, `testthread.key`, appears next to your database on the first
+  run: back it up and keep it private. `TESTTHREAD_ATTEST=false` switches the trail off. A problem while
+  recording never fails a run.
+- Routes `GET /attestation/head`, `/attestation/public-key`, `/attestation/export` and
+  `/attestation/verify`.
 
 ## [0.14.0] - 2026-12-15
 

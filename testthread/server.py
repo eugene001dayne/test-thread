@@ -14,7 +14,7 @@ from contextlib import asynccontextmanager
 from importlib import resources
 from datetime import datetime, timezone
 from typing import Annotated, Any, List, Literal, Optional
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, StrictInt, StrictStr, StringConstraints, model_validator
@@ -34,6 +34,7 @@ from testthread.store import NotFound, Store
 from testthread import __version__
 from testthread.cors_config import cors_options
 from testthread.pii import allowlist_kind, check_pii
+from testthread import attest, signing
 
 logger = logging.getLogger("testthread")
 
@@ -303,6 +304,41 @@ def run_scheduled_suites(now=None):
         store.mark_scheduled_run(suite["id"], now.isoformat())
     return outcome
 
+# ── Signed audit trail ────────────────────────────────────────────────────────
+# Every completed run becomes one signed link. Rules: docs/attestation.md.
+EXPORT_FORMAT = "testthread-attestation-export-v1"
+MAX_LISTED_RUNS = 100
+_signers = {}
+_signer_lock = threading.Lock()
+
+
+def get_signer():
+    """The signing key, loaded (or created) once for each key file."""
+    path = signing.default_key_path(os.environ)
+    with _signer_lock:
+        if str(path) not in _signers:
+            _signers[str(path)] = signing.load_or_create_key(path)
+        return _signers[str(path)]
+
+
+def attestation_enabled():
+    return (os.environ.get("TESTTHREAD_ATTEST") or "").strip().lower() not in ("false", "0", "no", "off")
+
+
+def attest_run(store, run_id, build_record):
+    """Add a finished run to the chain. The results are real either way, so this never raises."""
+    if not attestation_enabled():
+        return {"status": "disabled"}
+    try:
+        signer = get_signer()
+        store.add_signing_key(signer.key_id, signer.public_key_hex)
+        link = store.append_attestation(build_record(), run_id, lambda digest: (signer.key_id, signer.sign(digest)))
+    except Exception as err:
+        logger.warning("Run %s finished but was not added to the audit trail: %s", run_id, err)
+        return {"status": "failed", "error": str(err)}
+    return {"status": "signed", "seq": link["seq"], "hash": link["hash"], "key_id": link["key_id"]}
+
+
 # ── Core suite runner ─────────────────────────────────────────────────────────
 AGENT_TIMEOUT = 30
 MAX_ERROR_BODY = 2000
@@ -343,6 +379,7 @@ def run_cases(store, suite, cases, run_id, judge_api_key, allow_private):
     gate = JudgeGate(ask_judge)
     diagnoser = Diagnoser(gate)
     results = []
+    methods = []  # how each case was judged, in the same order as results
     total_latency = 0
     total_cost = 0.0
 
@@ -357,12 +394,14 @@ def run_cases(store, suite, cases, run_id, judge_api_key, allow_private):
         traj_failures = None
 
         if problem is not None:
+            method = "agent_error"
             passed, reason = False, problem
         else:
             match = evaluate_match(
                 actual_output, case["expected_output"], case["match_type"],
                 api_key=judge_api_key, judge=gate,
             )
+            method = match["method"]
             passed, reason = match["passed"], match["reason"]
             pii = check_pii(actual_output, suite["allowed_pii"])
             if pii["blocked"]:
@@ -382,6 +421,7 @@ def run_cases(store, suite, cases, run_id, judge_api_key, allow_private):
                         passed = False
                         reason = reason or "Trajectory check failed: " + "; ".join(traj_failures)
 
+        methods.append(method)
         results.append(
             store.add_result(
                 run_id, case["id"], case["name"], "passed" if passed else "failed",
@@ -391,9 +431,10 @@ def run_cases(store, suite, cases, run_id, judge_api_key, allow_private):
                 input_tokens=cost["input_tokens"], output_tokens=cost["output_tokens"],
                 estimated_cost_usd=cost["estimated_cost_usd"],
                 trajectory_passed=traj_passed, trajectory_failures=traj_failures,
+                hash_salt=attest.new_salt(),
             )
         )
-    return results, total_latency, total_cost
+    return results, total_latency, total_cost, methods, gate.used
 
 
 def execute_run(suite_id, judge_api_key=None):
@@ -411,7 +452,7 @@ def execute_run(suite_id, judge_api_key=None):
     run = store.create_run(suite_id, total=len(cases))
     run_id = run["id"]
     try:
-        results, total_latency, total_cost = run_cases(
+        results, total_latency, total_cost, methods, judges = run_cases(
             store, suite, cases, run_id, judge_api_key, allow_private
         )
     except Exception:
@@ -428,10 +469,14 @@ def execute_run(suite_id, judge_api_key=None):
     prev_pass_rate = previous["curr_pass_rate"] if previous else None
     regression = prev_pass_rate is not None and curr_pass_rate < prev_pass_rate
 
-    store.complete_run(
+    completed = store.complete_run(
         run_id, passed, failed, avg_latency_ms=avg_latency, regression=regression,
         prev_pass_rate=prev_pass_rate, curr_pass_rate=curr_pass_rate,
         estimated_cost_usd=round(total_cost, 6),
+    )
+    attestation = attest_run(
+        store, run_id,
+        lambda: attest.run_record(suite, completed, cases, results, methods, judges, previous),
     )
 
     if suite["webhook_url"] and (failed > 0 or regression):
@@ -452,7 +497,7 @@ def execute_run(suite_id, judge_api_key=None):
         "passed": passed, "failed": failed, "avg_latency_ms": avg_latency,
         "estimated_cost_usd": round(total_cost, 6), "curr_pass_rate": curr_pass_rate,
         "prev_pass_rate": prev_pass_rate, "regression": regression,
-        "regression_message": message, "results": results,
+        "regression_message": message, "results": results, "attestation": attestation,
     }
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -816,7 +861,57 @@ def get_run(run_id: str):
     run = store.get_run(run_id.lower())
     if run is None:
         raise HTTPException(status_code=404, detail="Run not found")
-    return {**run, "results": store.list_results(run["id"])}
+    link = store.attestation_for_run(run["id"])
+    shown = ("seq", "hash", "prev_hash", "key_id", "signature", "created_at")
+    attestation = None if link is None else {name: link[name] for name in shown}
+    return {**run, "results": store.list_results(run["id"]), "attestation": attestation}
+
+
+# ── Signed audit trail ────────────────────────────────────────────────────────
+@app.get("/attestation/head")
+def attestation_head():
+    store = get_store()
+    seq, head = store.attestation_head()
+    newest = store.list_attestations(after_seq=seq - 1, limit=1) if seq else []
+    return {"seq": seq, "hash": head, "key_id": newest[0]["key_id"] if newest else None}
+
+
+@app.get("/attestation/public-key")
+def attestation_public_key():
+    try:
+        return get_signer().public_info()
+    except (signing.SigningKeyError, OSError) as err:
+        raise HTTPException(status_code=503, detail=f"The signing key is not available: {err}") from None
+
+
+@app.get("/attestation/export")
+def attestation_export(after: Annotated[int, Query(ge=0, lt=2 ** 63)] = 0):
+    store = get_store()
+    links = store.list_attestations(after_seq=after)
+    known = store.signing_keys()
+    used = {link["key_id"] for link in links}
+    return {"format": EXPORT_FORMAT, "keys": {k: known[k] for k in sorted(used) if k in known}, "links": links}
+
+
+@app.get("/attestation/verify")
+def attestation_verify():
+    """Check the whole chain, and name the finished runs that have no link in it."""
+    store = get_store()
+    finished = store.completed_run_ids()  # read before the links, so a new run is not reported as missing
+    links = store.list_attestations()
+    outcome = signing.verify_signed_chain(links, store.signing_keys())
+    recorded = set()
+    for link in links:  # by what was signed, not by the unsigned run_id column
+        record = link["record"]
+        if isinstance(record, dict) and isinstance(record.get("run"), str):
+            recorded.add(record["run"])
+    missing = [run_id for run_id in finished if run_id not in recorded]
+    return {
+        "ok": outcome.ok, "count": outcome.count, "head": outcome.head,
+        "first_bad_seq": outcome.first_bad_seq, "reason": outcome.reason or None,
+        "key_ids": sorted({link["key_id"] for link in links}),
+        "unattested_count": len(missing), "unattested_runs": missing[:MAX_LISTED_RUNS],
+    }
 
 # ── Dashboard stats ───────────────────────────────────────────────────────────
 @app.get("/dashboard/stats")

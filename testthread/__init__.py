@@ -12,7 +12,7 @@ from typing import List, Optional, Union
 
 import httpx
 
-__version__ = "0.14.0"
+__version__ = "0.15.0"
 
 DEFAULT_URL = "http://127.0.0.1:8000"
 
@@ -248,6 +248,23 @@ class TestThread:
 
     def list_runs(self):
         return self._get("/runs")
+
+    # ── Signed audit trail ──────────────────────────────────────────────────
+
+    def attestation_head(self):
+        """The newest signed record. Publish its hash to pin the history before it."""
+        return self._get("/attestation/head")
+
+    def attestation_public_key(self):
+        return self._get("/attestation/public-key")
+
+    def export_evidence(self, after: int = 0):
+        """The signed records after number `after`. Save it as JSON and check it with `testthread verify`."""
+        return self._get(f"/attestation/export?after={int(after)}")
+
+    def verify_evidence(self):
+        """The server's own check of the whole trail, with the completed runs that are missing from it."""
+        return self._get("/attestation/verify")
 
     # ── Stats ─────────────────────────────────────────────────────────────────
 

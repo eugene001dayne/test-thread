@@ -12,7 +12,9 @@ model behind it changes. Nothing crashes. It just quietly starts giving the wron
 leaking a customer's email, or skipping the identity check. You hear about it from a customer.
 
 TestThread is a small tool you run yourself. It asks your running agent the same questions again and
-again, checks the answers, and tells you the moment something got worse.
+again, checks the answers, and tells you the moment something got worse. It also signs a record of
+every run, so that months later you can [show what happened](#prove-the-results-were-not-edited), and
+anyone can check that nobody edited it.
 
 ![The TestThread dashboard after an update broke three things](https://raw.githubusercontent.com/eugene001dayne/test-thread/main/docs/images/dashboard.jpg)
 
@@ -26,8 +28,9 @@ testthread demo
 ```
 
 It starts a toy support bot, checks it (everything passes), then "ships an update" and checks again:
-the pass rate falls from 100% to 50% and you see three different kinds of failure. Your browser opens
-on the dashboard. Nothing is kept when you press Ctrl+C.
+the pass rate falls from 100% to 50% and you see three different kinds of failure. Then it edits a
+copy of one signed record and shows that the change is caught. Your browser opens on the dashboard.
+Nothing is kept when you press Ctrl+C.
 
 ## What it checks
 
@@ -42,6 +45,7 @@ on the dashboard. Nothing is kept when you press Ctrl+C.
   rate drops. After launch, real conversations can be sent in too, to catch slow drift.
 - **Why it failed.** Optionally, a judge model of your choice explains each failure in a few plain
   sentences and suggests a fix.
+- **What happened, afterwards.** Every completed run is signed into a tamper-evident trail.
 
 ## Use it on your own agent
 
@@ -87,7 +91,8 @@ if result["regression"]:
 The same thing in JavaScript (`npm install testthread`, Node 20 or newer, TypeScript types included):
 
 ```js
-const TestThread = require("testthread");
+// check.mjs, run with: node check.mjs
+import { TestThread } from "testthread";
 
 const tt = new TestThread({ apiKey: process.env.TESTTHREAD_API_KEY });
 
@@ -192,6 +197,98 @@ print(drift["rolling_pass_rate"], drift["drift_alert_active"])
 tt.set_schedule(suite["id"], "daily")  # hourly, daily or weekly, while the server is running
 ```
 
+## Prove the results were not edited
+
+Three months from now someone asks: *did this agent pass the identity check before you shipped it?*
+A screenshot can be faked and a database row can be edited. So TestThread signs every completed run
+into a chain, where each record is locked to the one before it. Change, remove or reorder one and the
+check says which.
+
+There is nothing to switch on. Every run result says where it went:
+
+```json
+"attestation": {"status": "signed", "seq": 2, "hash": "9f2c...", "key_id": "4b1a..."}
+```
+
+![The Evidence view in the dashboard: two signed runs, chain intact](https://raw.githubusercontent.com/eugene001dayne/test-thread/main/docs/images/evidence.jpg)
+
+### Hand it to someone else
+
+In the folder where your server keeps its data:
+
+```bash
+testthread export
+```
+
+That writes `testthread-evidence.json` and prints two things: the **head** (the hash of the newest
+record) and your **key ID**. Send the file. Send the key ID by a different route, and post the head
+somewhere you cannot quietly change later, such as an email, a ticket or a release note.
+
+The person checking needs no server and no secret of yours:
+
+```bash
+pip install "testthread[verify]"
+testthread verify testthread-evidence.json --key-id THE_KEY_ID --head THE_HEAD
+```
+
+```text
+VERIFIED: 2 signed runs (records 1 to 2), unchanged and in order.
+...
+Published head: found at record 2.
+```
+
+If someone turned a failed run into a passed one, they see this instead, and the command exits with `1`:
+
+```text
+FAILED: Record 2 was changed: its content no longer matches its hash
+1 record before it is intact.
+```
+
+`--key-id` is what proves *who* signed: without it `verify` warns you, because a key that arrives
+inside the file could be anyone's. `--head` is what catches records cut off the end.
+
+### From your code
+
+```python
+import json
+
+print(tt.verify_evidence()["ok"])  # the server checking its own trail
+with open("testthread-evidence.json", "w", encoding="utf-8") as handle:
+    json.dump(tt.export_evidence(), handle)
+```
+
+```js
+import { writeFileSync } from "node:fs";
+
+const report = await tt.verifyEvidence(); // the server checking its own trail
+console.log(report.ok ? `intact: ${report.count} runs` : report.reason);
+writeFileSync("testthread-evidence.json", JSON.stringify(await tt.exportEvidence()));
+```
+
+### Look after the key
+
+The first run creates `testthread.key` next to your database. Anyone who has it can sign records as
+you. Back it up with the database, and add both to your `.gitignore`:
+
+```text
+.env
+testthread.key
+testthread.db*
+```
+
+### What it cannot prove
+
+- That your agent is good, or that your tests are thorough. It proves what was recorded.
+- That no testing happened elsewhere. Someone could try things on a second server and show you only
+  this one.
+- That history was never rewritten by whoever holds both the key and the database. A head published
+  earlier is what exposes that.
+- When something ran: the times come from the server's own clock.
+
+Records hold no questions or answers, only salted hashes of them, so you can share the trail and still
+prove any one answer later. Suite names, case names, pass or fail, and the kinds of personal data found
+**are** readable. The full rules are in the [audit trail specification](https://github.com/eugene001dayne/test-thread/blob/main/docs/attestation.md).
+
 ## The judge model (optional)
 
 A judge model powers `semantic` matching, the plain-language explanations of failures, and
@@ -231,6 +328,8 @@ All settings can live in a `.env` file in the folder where you run `testthread s
   unless you set `ALLOW_PRIVATE_TARGETS=true`. That protects a server from being aimed at its own
   network. Turn it on only on your own machine.
 - Webhooks go through the same check.
+- The audit trail's signing key is a secret. Keep `testthread.key` out of version control and backups
+  that other people can read.
 - Whatever your agent says is shown in the dashboard as plain text, never as web page code, and
   the page runs under a strict Content-Security-Policy.
 
@@ -255,7 +354,23 @@ curl -fsS -X POST "$TESTTHREAD_URL/trigger" \
   instead of `localhost`.
 - **A semantic check says it fell back to `contains`:** no judge model is configured, or it could not
   be reached. Set `JUDGE_PROVIDER`, `JUDGE_MODEL` and `JUDGE_API_KEY`.
+- **A run says `"attestation": {"status": "failed"}`:** the results are saved, but the run is not in
+  the trail. The `error` says why, usually a damaged `testthread.key` or a folder that cannot be
+  written to.
+- **`verify` says a key is not trusted:** the trail was signed with more than one key. Ask the owner
+  for each key ID and repeat `--key-id` for each.
+- **`testthread` is not found:** use `python -m testthread` with the same words after it.
 - **Port already in use:** `testthread serve --port 8001`.
+
+## Upgrading from 0.14
+
+```bash
+pip install -U "testthread[server]"
+```
+
+Copy `testthread.db` somewhere safe first. It upgrades itself the next time the server starts. Runs from
+now on are signed; older runs are not added, and the verify report lists them as not in the trail. To
+keep no trail at all, set `TESTTHREAD_ATTEST=false`.
 
 ## The HTTP API
 

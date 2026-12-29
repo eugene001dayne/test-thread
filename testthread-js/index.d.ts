@@ -69,7 +69,42 @@ export interface CaseResult {
   pii_allowed: string[];
   trajectory_passed: boolean | null;
   trajectory_failures: string[] | null;
+  /** The secret that opens this result's hashes in the audit trail. Null for runs before 0.15.0. */
+  hash_salt: string | null;
   [key: string]: unknown;
+}
+
+/** What happened when a finished run was added to the signed audit trail. */
+export type Attestation =
+  | { status: "signed"; seq: number; hash: string; key_id: string }
+  | { status: "disabled" }
+  | { status: "failed"; error: string };
+
+/** A run's place in the audit trail. */
+export interface AttestationLink {
+  seq: number;
+  hash: string;
+  prev_hash: string;
+  key_id: string;
+  signature: string;
+  created_at: string;
+}
+
+export interface EvidenceExport {
+  format: "testthread-attestation-export-v1";
+  keys: Record<string, string>;
+  links: (AttestationLink & { run_id: string; record: Record<string, unknown> })[];
+}
+
+export interface EvidenceReport {
+  ok: boolean;
+  count: number;
+  head: string;
+  first_bad_seq: number | null;
+  reason: string | null;
+  key_ids: string[];
+  unattested_count: number;
+  unattested_runs: string[];
 }
 
 export interface RunSummary {
@@ -86,6 +121,7 @@ export interface RunSummary {
   regression: boolean;
   regression_message: string | null;
   results: CaseResult[];
+  attestation: Attestation;
 }
 
 export class TestThreadError extends Error {
@@ -128,8 +164,13 @@ export class TestThread {
 
   diagnose(input: string, expectedOutput: string, actualOutput: string): Promise<{ diagnosis: string }>;
 
-  getRun(runId: string): Promise<RunSummary & { results: CaseResult[] }>;
+  getRun(runId: string): Promise<Omit<RunSummary, "attestation"> & { results: CaseResult[]; attestation: AttestationLink | null }>;
   listRuns(): Promise<unknown[]>;
+
+  attestationHead(): Promise<{ seq: number; hash: string; key_id: string | null }>;
+  attestationPublicKey(): Promise<{ algorithm: string; key_id: string; public_key: string }>;
+  exportEvidence(after?: number): Promise<EvidenceExport>;
+  verifyEvidence(): Promise<EvidenceReport>;
 
   stats(): Promise<{ total_suites: number; total_cases: number; total_runs: number; overall_pass_rate: number }>;
   health(): Promise<{ tool: string; version: string; status: string }>;

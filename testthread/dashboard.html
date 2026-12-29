@@ -82,6 +82,10 @@ pre { white-space: pre-wrap; word-break: break-word; margin: 8px 0 0; padding: 8
       <h2>Production drift</h2>
       <div id="drift"></div>
     </section>
+    <section id="evidence-section">
+      <h2>Evidence</h2>
+      <div id="evidence"></div>
+    </section>
   </div>
 </main>
 <script>
@@ -269,6 +273,55 @@ pre { white-space: pre-wrap; word-break: break-word; margin: 8px 0 0; padding: 8
     });
   }
 
+  var SHOWN_RECORDS = 20;
+
+  function loadEvidence() {
+    return api("/attestation/verify").then(function (report) {
+      return api("/attestation/head").then(function (head) {
+        return api("/attestation/export?after=" + Math.max(0, head.seq - SHOWN_RECORDS)).then(function (bundle) {
+          renderEvidence(report, bundle.links);
+        });
+      });
+    }).catch(function (err) {
+      $("evidence").replaceChildren(el("p", "error", "Could not check the audit trail: " + err.message));
+    });
+  }
+
+  function summaryLine(kind, label, text) {
+    var line = el("p");
+    line.appendChild(badge(label, kind));
+    line.appendChild(el("span", "", " " + text));
+    return line;
+  }
+
+  function renderEvidence(report, links) {
+    var box = $("evidence");
+    box.replaceChildren();
+    if (!report.ok) box.appendChild(summaryLine("fail", "broken", report.reason));
+    else if (report.count) box.appendChild(summaryLine("pass", "verified", "Chain intact: " + report.count + " signed " + (report.count === 1 ? "run." : "runs.")));
+    else box.appendChild(el("p", "muted", "No signed runs yet. Every completed run is added here."));
+    if (report.unattested_count) box.appendChild(el("p", "warn", "Completed runs that are not in the trail: " + report.unattested_count));
+    if (report.key_ids.length > 1) box.appendChild(el("p", "warn", "Signed with " + report.key_ids.length + " different keys. Make sure you know each of them."));
+    if (!links.length) return;
+
+    var t = table(["#", "Suite", "Passed", "Completed", "Hash", "Check"]);
+    links.slice().reverse().forEach(function (link) {
+      var record = link.record || {};
+      var row = el("tr");
+      cell(row, link.seq);
+      cell(row, record.suite || "unreadable");
+      cell(row, record.total === undefined ? "\u2013" : record.passed + "/" + record.total);
+      cell(row, record.completed_at ? when(record.completed_at) : "", "muted");
+      cell(row, String(link.hash).slice(0, 12), "muted");
+      if (link.seq <= report.count) cell(row, badge("verified", "pass"));
+      else if (!report.ok && link.seq === report.first_bad_seq) cell(row, badge("broken", "fail"));
+      else cell(row, badge("not checked", "warn"));
+      t.appendChild(row);
+    });
+    box.appendChild(t);
+    box.appendChild(el("p", "muted", "This is the server checking its own records. For independent proof, run testthread export, then testthread verify on another computer."));
+  }
+
   function showLogin(message) {
     show($("app"), false);
     show($("login"), true);
@@ -291,7 +344,7 @@ pre { white-space: pre-wrap; word-break: break-word; margin: 8px 0 0; padding: 8
       renderSuites();
       renderRuns();
       $("updated").textContent = "Updated " + new Date().toLocaleTimeString();
-      return loadDrift();
+      return Promise.all([loadDrift(), loadEvidence()]);
     }).catch(function (err) {
       if (err.status === 401 || err.status === 503) {
         var rejected = !!state.key;

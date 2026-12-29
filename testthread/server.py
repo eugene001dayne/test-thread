@@ -306,7 +306,6 @@ def run_scheduled_suites(now=None):
 
 # ── Signed audit trail ────────────────────────────────────────────────────────
 # Every completed run becomes one signed link. Rules: docs/attestation.md.
-EXPORT_FORMAT = "testthread-attestation-export-v1"
 MAX_LISTED_RUNS = 100
 _signers = {}
 _signer_lock = threading.Lock()
@@ -886,11 +885,7 @@ def attestation_public_key():
 
 @app.get("/attestation/export")
 def attestation_export(after: Annotated[int, Query(ge=0, lt=2 ** 63)] = 0):
-    store = get_store()
-    links = store.list_attestations(after_seq=after)
-    known = store.signing_keys()
-    used = {link["key_id"] for link in links}
-    return {"format": EXPORT_FORMAT, "keys": {k: known[k] for k in sorted(used) if k in known}, "links": links}
+    return attest.build_export(get_store(), after)
 
 
 @app.get("/attestation/verify")

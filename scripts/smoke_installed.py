@@ -156,6 +156,7 @@ def main():
         assert story.returncode == 0, story.stdout + story.stderr
         assert "6/6 passed" in story.stdout and "REGRESSION" in story.stdout, story.stdout
         assert "FAIL  verifies identity before cancelling" in story.stdout, story.stdout
+        assert "chain intact" in story.stdout and "Caught: Record 2 was changed" in story.stdout, story.stdout
 
     say("all good: the built package installs and runs on its own")
 

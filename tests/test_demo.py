@@ -169,3 +169,35 @@ def test_the_store_can_be_closed_and_reopened():
     first = main.get_store()
     main.close_store()
     assert main.get_store() is not first
+
+
+# ---- evidence
+
+def test_the_demo_checks_its_own_evidence_and_catches_a_forgery(running_demo):
+    assert running_demo.evidence == {
+        "count": 2, "problem": None, "record": 2, "claim": "6/6",
+        "caught": "Record 2 was changed: its content no longer matches its hash",
+    }
+
+
+def test_the_forgery_is_tried_on_a_copy_so_the_real_trail_stays_intact(running_demo):
+    request = urllib.request.Request(
+        f"{running_demo.base_url}/attestation/verify", headers={"Authorization": f"Bearer {running_demo.api_key}"})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        assert json.load(response)["ok"] is True
+
+
+def test_the_story_tells_the_evidence_part(running_demo):
+    lines = demo.tell_story(
+        running_demo.before, running_demo.after, running_demo.dashboard_url, running_demo.evidence)
+    text = "\n".join(lines)
+    text.encode("ascii")
+    assert "Evidence: 2 signed runs, chain intact" in text
+    assert "claim 6/6 passed" in text and "Caught: Record 2 was changed" in text
+    assert text.index("Evidence:") < text.index(running_demo.dashboard_url)
+
+
+def test_the_install_check_looks_for_the_evidence():
+    script = os.path.join(os.path.dirname(__file__), "..", "scripts", "smoke_installed.py")
+    with open(script, encoding="utf-8") as handle:
+        assert "chain intact" in handle.read()

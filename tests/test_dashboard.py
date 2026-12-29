@@ -137,3 +137,16 @@ def test_the_dashboard_can_be_opened_already_connected_from_the_address_fragment
 def test_the_install_check_runs_the_demo():
     text = (ROOT / "scripts" / "smoke_installed.py").read_text(encoding="utf-8")
     assert '"demo"' in text and "--no-wait" in text
+
+
+# ---- the evidence view
+
+def test_the_page_has_an_evidence_view_that_asks_the_server_to_check_the_chain():
+    assert 'id="evidence-section"' in page_text()
+    script = inline("script")
+    for path in ("/attestation/verify", "/attestation/head", "/attestation/export?after="):
+        assert path in script
+
+
+def test_the_evidence_view_says_how_to_check_it_independently():
+    assert "testthread verify" in inline("script") or "testthread verify" in page_text()

@@ -10,6 +10,23 @@ import hmac
 import secrets
 
 RECORD_VERSION = 1
+EXPORT_FORMAT = "testthread-attestation-export-v1"
+
+
+def describe(links):
+    """"3 signed runs (records 1 to 3)"."""
+    first, last = links[0]["seq"], links[-1]["seq"]
+    if len(links) == 1:
+        return f"1 signed run (record {first})"
+    return f"{len(links)} signed runs (records {first} to {last})"
+
+
+def build_export(store, after=0):
+    """The links after record `after`, with the public keys that signed them."""
+    links = store.list_attestations(after_seq=after)
+    known = store.signing_keys()
+    used = {link["key_id"] for link in links}
+    return {"format": EXPORT_FORMAT, "keys": {k: known[k] for k in sorted(used) if k in known}, "links": links}
 
 
 def new_salt():

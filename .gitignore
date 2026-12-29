@@ -13,3 +13,4 @@ node_modules/
 
 *.bak
 *.key
+testthread-evidence*.json

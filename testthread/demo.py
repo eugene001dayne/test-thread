@@ -4,6 +4,7 @@ It starts a toy support bot and a private TestThread server (temporary data, a r
 checks the bot, "ships an update" that breaks three things, and checks it again, so you see a pass,
 a regression and three different kinds of failure. Nothing it creates is kept.
 """
+import copy
 import json
 import os
 import secrets
@@ -133,6 +134,7 @@ class Demo:
         self.db_path = None
         self.before = None
         self.after = None
+        self.evidence = None
 
     def stop(self):
         from testthread import server
@@ -150,6 +152,25 @@ class Demo:
                 os.environ[name] = value
         if self._folder is not None:
             self._folder.cleanup()
+
+
+def check_evidence(bundle):
+    """Verify the signed trail, then edit a copy of the newest record and verify that too."""
+    from testthread import signing
+
+    links, keys = bundle["links"], bundle["keys"]
+    intact = signing.verify_signed_chain(links, keys)
+    forged = copy.deepcopy(links)
+    record = forged[-1]["record"]
+    record.update(passed=record["total"], failed=0, pass_permille=1000, regression=False)
+    caught = signing.verify_signed_chain(forged, keys)
+    return {
+        "count": intact.count,
+        "problem": None if intact.ok else intact.reason,
+        "record": forged[-1]["seq"],
+        "claim": f"{record['total']}/{record['total']}",
+        "caught": None if caught.ok else caught.reason,
+    }
 
 
 def start_demo(port=None):
@@ -201,13 +222,14 @@ def start_demo(port=None):
             demo.before = tt.run_suite(suite["id"])
             demo._agent.version = 2  # "an update ships"
             demo.after = tt.run_suite(suite["id"])
+            demo.evidence = check_evidence(tt._get("/attestation/export"))
     except BaseException:
         demo.stop()
         raise
     return demo
 
 
-def tell_story(before, after, dashboard_url):
+def tell_story(before, after, dashboard_url, evidence=None):
     """The terminal story (plain ASCII, so any Windows console can show it)."""
     lines = [
         "",
@@ -230,7 +252,19 @@ def tell_story(before, after, dashboard_url):
         "   Three different kinds of failure: a wrong fact, customer data leaking into an",
         "   answer that otherwise looks right, and a required step (the identity check) skipped.",
         "",
-        "3. See it in your browser (already signed in; the key exists only while this runs):",
+    ]
+    step = 3
+    if evidence:
+        status = "chain intact" if evidence["problem"] is None else f"PROBLEM: {evidence['problem']}"
+        lines += [
+            f"3. Evidence: {evidence['count']} signed runs, {status}",
+            f"   Now someone edits a copy of record {evidence['record']} to claim {evidence['claim']} passed...",
+            f"   Caught: {evidence['caught']}" if evidence["caught"] else "   NOT caught. Please report this.",
+            "",
+        ]
+        step = 4
+    lines += [
+        f"{step}. See it in your browser (already signed in; the key exists only while this runs):",
         f"   {dashboard_url}",
     ]
     return lines
@@ -240,7 +274,7 @@ def run_demo(open_browser=True, wait=True, port=None, out=print):
     out("Starting a toy support bot and a private TestThread server (temporary data, nothing is kept)...")
     demo = start_demo(port=port)
     try:
-        for line in tell_story(demo.before, demo.after, demo.dashboard_url):
+        for line in tell_story(demo.before, demo.after, demo.dashboard_url, demo.evidence):
             out(line)
         if open_browser:
             try:

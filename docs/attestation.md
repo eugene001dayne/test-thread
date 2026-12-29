@@ -2,8 +2,8 @@
 
 TestThread keeps a **tamper-evident record of every completed test run**, so that anyone can later check
 that results were not edited, removed or reordered. This page is the specification the code follows.
-Today: the hash chain, the signatures, the storage, the run records and the HTTP routes. The offline
-commands and the dashboard view come next and are marked *planned*.
+It covers the hash chain, the signatures, the storage, the run records, the HTTP routes and the offline
+commands.
 
 ## The idea in one paragraph
 
@@ -145,10 +145,28 @@ The server remembers the public key of every key that has signed (table `signing
 append-only), so links made before a key was replaced still verify and export. A verify report that names
 a `key_id` you do not recognise deserves a look.
 
-## Planned
+## Keeping and checking the trail
 
-- **Offline commands:** export a bundle to a file and verify it on another computer.
-- **Dashboard view** of the chain.
+```
+testthread export                      # writes testthread-evidence.json from the local database
+testthread export --after 40           # only records after number 40
+testthread verify testthread-evidence.json --key-id KEYID --head HASH
+```
+
+`export` reads the database directly (the server need not be running) and prints the head hash and the key
+ID. `verify` runs anywhere with `pip install "testthread[verify]"`, needs no server and no private key, and
+exits with `0` only if every check passes. It names the first bad record.
+
+- **`--key-id`** accepts only that signing key. Get it from the owner **by another route**, never from the
+  file. Without it, `verify` warns that who signed was not checked. A public key is also checked against
+  its own ID, so nobody can label their key with someone else's.
+- **`--head`** takes a hash published earlier. It passes if that hash is anywhere in the export, so runs
+  added since do not matter, but records cut off before it are found.
+- A **partial export** (`--after`) says so: earlier records are not checked, and its record numbers are
+  taken from the file (the number is not part of the hash; the order is).
+
+The dashboard's **Evidence** view shows the newest records and the server's own check of the whole chain.
+That is convenient, but it is the server vouching for itself: independent proof is `export` and `verify`.
 
 ## Worked example
 

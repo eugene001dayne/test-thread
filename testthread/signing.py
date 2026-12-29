@@ -86,6 +86,13 @@ def load_or_create_key(path):
     return Signer(key)
 
 
+def _key_id_of(public_key_hex):
+    try:
+        return hashlib.sha256(bytes.fromhex(public_key_hex)).hexdigest()
+    except (ValueError, TypeError):
+        return None
+
+
 def sign_link(link, signer):
     return {**link, "key_id": signer.key_id, "signature": signer.sign(link["hash"])}
 
@@ -100,9 +107,11 @@ def verify_signed_chain(links, trusted_keys, after=None, expected_head=None):
         seq, key_id, signature = link["seq"], link.get("key_id"), link.get("signature")
         if not key_id or not signature:
             return VerifyResult(False, index, link["prev_hash"], seq, f"Record {seq} is not signed")
-        public_key = trusted_keys.get(key_id)
+        public_key = trusted_keys.get(key_id) if isinstance(key_id, str) else None
         if public_key is None:
-            return VerifyResult(False, index, link["prev_hash"], seq, f"Record {seq} was signed with a key that is not trusted (key id {key_id[:12]}...)")
+            return VerifyResult(False, index, link["prev_hash"], seq, f"Record {seq} was signed with a key that is not trusted (key id {str(key_id)[:12]}...)")
+        if _key_id_of(public_key) != key_id:  # otherwise anyone could label their key with another's id
+            return VerifyResult(False, index, link["prev_hash"], seq, f"The public key given for record {seq} does not match its key id")
         if not verify_signature(public_key, link["hash"], signature):
             return VerifyResult(False, index, link["prev_hash"], seq, f"The signature on record {seq} is not valid")
     return verify_chain(links, after=after, expected_head=expected_head)

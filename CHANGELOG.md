@@ -20,6 +20,12 @@
   recording never fails a run.
 - Routes `GET /attestation/head`, `/attestation/public-key`, `/attestation/export` and
   `/attestation/verify`.
+- **`testthread export` and `testthread verify`.** Save the signed trail to a file and check it on any
+  computer with `pip install "testthread[verify]"`, with no server and no private key. `--key-id` checks
+  who signed, and `--head` finds records cut off since a head you published.
+- **An Evidence view in the dashboard**, showing the newest signed runs and whether the chain is intact.
+- `testthread demo` now ends by editing a copy of a signed record and showing that it is caught.
+- Verification refuses a public key filed under a key ID that is not its own.
 
 ## [0.14.0] - 2026-12-15
 

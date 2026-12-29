@@ -265,3 +265,20 @@ test("a server that never answers is given up on", async () => {
     await assert.rejects(tt.health(), /did not answer/);
   });
 });
+
+for (const [name, call, path] of [
+  ["attestationHead", (tt) => tt.attestationHead(), "/attestation/head"],
+  ["attestationPublicKey", (tt) => tt.attestationPublicKey(), "/attestation/public-key"],
+  ["exportEvidence", (tt) => tt.exportEvidence(), "/attestation/export?after=0"],
+  ["exportEvidence after a record", (tt) => tt.exportEvidence(40), "/attestation/export?after=40"],
+  ["verifyEvidence", (tt) => tt.verifyEvidence(), "/attestation/verify"],
+]) {
+  test(`${name} asks the right route`, async () => {
+    await withServer({ status: 200, body: { ok: true } }, async (server) => {
+      const tt = new TestThread({ baseUrl: server.url, apiKey: "k" });
+      assert.deepEqual(await call(tt), { ok: true });
+      assert.equal(server.last.method, "GET");
+      assert.equal(server.last.path, path);
+    });
+  });
+}

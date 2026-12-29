@@ -1,6 +1,6 @@
 {
   "name": "testthread",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "pytest for AI agents. Test, monitor, and catch behavioral drift.",
   "main": "index.js",
   "types": "index.d.ts",
@@ -22,7 +22,9 @@
     "llm",
     "evaluation",
     "regression",
-    "drift"
+    "drift",
+    "audit-trail",
+    "tamper-evident"
   ],
   "author": "Eugene Dayne Mawuli",
   "license": "Apache-2.0",

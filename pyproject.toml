@@ -11,6 +11,7 @@ license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "Eugene Dayne Mawuli", email = "bitelance.team@gmail.com" }]
 requires-python = ">=3.10"
+keywords = ["ai", "agents", "testing", "llm", "evaluation", "regression", "drift", "audit-trail", "tamper-evident"]
 dependencies = ["httpx"]
 classifiers = [
     "Programming Language :: Python :: 3",
@@ -36,6 +37,9 @@ testthread = "testthread.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/eugene001dayne/test-thread"
+Changelog = "https://github.com/eugene001dayne/test-thread/blob/main/CHANGELOG.md"
+"Audit trail" = "https://github.com/eugene001dayne/test-thread/blob/main/docs/attestation.md"
+Issues = "https://github.com/eugene001dayne/test-thread/issues"
 
 [tool.setuptools.packages.find]
 include = ["testthread*"]

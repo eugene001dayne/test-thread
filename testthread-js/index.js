@@ -221,6 +221,27 @@ class TestThread {
     return this._get("/runs");
   }
 
+  // ── Signed audit trail ─────────────────────────────────────────────────────
+
+  /** The newest signed record. Publish its hash to pin the history before it. */
+  attestationHead() {
+    return this._get("/attestation/head");
+  }
+
+  attestationPublicKey() {
+    return this._get("/attestation/public-key");
+  }
+
+  /** The signed records after number `after`. Save it as JSON and check it with `testthread verify`. */
+  exportEvidence(after = 0) {
+    return this._get(`/attestation/export?after=${seg(after)}`);
+  }
+
+  /** The server's own check of the whole trail, with the completed runs that are missing from it. */
+  verifyEvidence() {
+    return this._get("/attestation/verify");
+  }
+
   // ── Stats ──────────────────────────────────────────────────────────────────
 
   stats() {

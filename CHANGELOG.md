@@ -1,31 +1,34 @@
 # Changelog
 
-## Unreleased
+## [0.15.0] - 2026-12-29
+
+Proof, not screenshots: every test run is now signed, and anyone can check that nobody edited it.
 
 ### Added
-- The foundation of a **signed, tamper-evident audit trail**: a hash chain (`testthread/chain.py`) and
-  its written specification (`docs/attestation.md`). Changing, deleting or reordering any record is
-  found, and the first broken record is named.
-- **Signatures for the audit trail** (`testthread/signing.py`): Ed25519 signing key created
-  automatically and stored privately next to the database, signed links, and verification that
-  names the first bad record. New dependency `cryptography` (in `testthread[server]`, and alone in
-  `testthread[verify]`).
-- **Storage for the audit trail** (database migration 5): an append-only `attestations` table, with
-  functions to append a signed link, read the chain in pages, and find the link for a run. Existing
-  databases upgrade in place.
-- **Every completed run is now signed into the audit trail.** The run result has an `attestation` entry
-  and `GET /runs/{id}` shows the link. The record holds no inputs or answers, only salted hashes of them
-  (database migration 6). A signing key, `testthread.key`, appears next to your database on the first
-  run: back it up and keep it private. `TESTTHREAD_ATTEST=false` switches the trail off. A problem while
-  recording never fails a run.
+- **A signed, tamper-evident audit trail.** Every completed run is added to a hash chain and signed with
+  an Ed25519 key. Changing, removing or reordering a record is found, and the first bad one is named.
+  The rules are written down in `docs/attestation.md`.
+- **`testthread export` and `testthread verify`.** Save the trail to a file and check it on any computer
+  with `pip install "testthread[verify]"`, with no server and no private key. `--key-id` checks who
+  signed; `--head` finds records cut off since a head you published.
+- **An Evidence view in the dashboard**, and a tampering test at the end of `testthread demo`.
 - Routes `GET /attestation/head`, `/attestation/public-key`, `/attestation/export` and
   `/attestation/verify`.
-- **`testthread export` and `testthread verify`.** Save the signed trail to a file and check it on any
-  computer with `pip install "testthread[verify]"`, with no server and no private key. `--key-id` checks
-  who signed, and `--head` finds records cut off since a head you published.
-- **An Evidence view in the dashboard**, showing the newest signed runs and whether the chain is intact.
-- `testthread demo` now ends by editing a copy of a signed record and showing that it is caught.
-- Verification refuses a public key filed under a key ID that is not its own.
+- Both clients can use them: `attestation_head`, `attestation_public_key`, `export_evidence` and
+  `verify_evidence` in Python; `attestationHead`, `attestationPublicKey`, `exportEvidence` and
+  `verifyEvidence` in JavaScript, with TypeScript types.
+- A run's result has an `attestation` entry, and `GET /runs/{id}` shows the run's link.
+
+### Changed
+- The server package now needs `cryptography`.
+- The READMEs explain the audit trail. Their JavaScript examples now run as written.
+
+### Upgrading
+- Back up `testthread.db`. It upgrades itself when the server starts (migrations 5 and 6).
+- A signing key, `testthread.key`, appears next to the database on the first run. **Back it up, and keep
+  it out of version control.**
+- Runs made before the upgrade are not in the trail. `TESTTHREAD_ATTEST=false` switches the trail off.
+- Records hold salted hashes of inputs and answers, not the text. Suite and case names are readable.
 
 ## [0.14.0] - 2026-12-15
 
